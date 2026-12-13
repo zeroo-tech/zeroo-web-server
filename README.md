@@ -14,14 +14,40 @@ zeroo-tech 是我们自己做的一套视频物联底座。设备照常接进来
 
 说白了：装起来能用，接设备不折腾，加协议不用改主程序。
 
-## 有哪些东西
+## 编译与构建
 
-| 组件 | 在哪 | 干什么 |
-| --- | --- | --- |
-| **zeroo-web-server** | 云端 | 设备建模、通道管理、录像编排、鉴权、REST API（Go） |
-| **zeroo-media-fusion** | 边缘 | ZMS 流媒体分发、ZCS 录像存储、zero-agent 私有插件宿主 |
-| **zeroo-client** | 多端 | Web 管理台、Windows 桌面客户端，预览 / 回放 / 云台 |
-| **zeroo-smart-device** | 端侧 | GB28181、ONVIF 摄像机，自研 IPC，边缘传感器 |
+后端是 Go，前端是 Node + Vite，分开编。路径用正斜杠 `/`，cmd 和 Git Bash 都能直接用。
 
-链路是通的：设备 → 边缘 → 云端调度 → 客户端，任何一跳都能单独替换。
+后端：
+
+```bash
+go build -o bin/zws-server.exe ./cmd/server
+```
+
+> 首次构建会联网拉 Go 依赖（`3rdpart/gb28181-go` 已由 go.mod 的 replace 指向本地）。
+
+前端：
+
+```bash
+cd frontend
+npm install
+npm run build      # 生产：产物在 frontend/dist/
+# 本地开发看界面用 npm run dev
+```
+
+## 运行
+
+界面（前端）和后端是两个独立进程。
+
+```bash
+# 1) 后端：监听 :18091，只有 API
+./bin/zws-server.exe --config configs/config.yaml
+
+# 2) 前端：另开一个终端，在 frontend 目录，监听 :18092
+npm run dev
+```
+
+浏览器访问 **http://127.0.0.1:18092**，它会把 `/api` 自动代理到后端 `:18091`。直接开 18091 得到 `404 page not found` 是正常的——那是 API 入口，没有页面。
+
+> `configs/config.yaml` 里配了 MySQL / Redis 等，按实际环境改。生产部署时前端用 `npm run build` 出的 `dist/` 交给静态服务器（nginx 等），并把 `/api` 反代到 18091。
 
