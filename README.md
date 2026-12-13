@@ -4,7 +4,7 @@
 
 让设备接入简单化、模型化，提供多源归一化异构设备接入能力。
 
-![zeroo-tech 架构图](docs/assets/zeroo-web-server.jpeg)
+![zeroo-web-server 在整体架构中的位置（云端控制层）](docs/assets/zeroo-web-server.svg)
 
 ---
 
