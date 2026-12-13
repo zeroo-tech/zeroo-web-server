@@ -1,0 +1,80 @@
+//go:build plugaccess
+
+// Package plugin 代理宿主（agent）与插件实例领域（切片 H，受 plugaccess 编译开关门控）。
+package plugin
+
+// 插件运行态。
+const (
+	DesiredEnabled  = "enabled"
+	DesiredDisabled = "disabled"
+
+	ActualRunning = "running"
+	ActualStopped = "stopped"
+	ActualError   = "error"
+
+	AgentOnline  = "online"
+	AgentOffline = "offline"
+
+	// 控制动作（平台 → agent）。
+	ActionEnable  = "enable"
+	ActionDisable = "disable"
+	ActionRestart = "restart"
+)
+
+// Agent 代理宿主。
+type Agent struct {
+	ID         int64  `json:"id"`
+	AgentID    string `json:"agentId"`
+	Hostname   string `json:"hostname"`
+	IP         string `json:"ip"`
+	Version    string `json:"version"`
+	Endpoint   string `json:"endpoint"`
+	Status     string `json:"status"`
+	LastSeen   int64  `json:"lastSeen"`
+	CreateTime string `json:"createTime"`
+	UpdateTime string `json:"updateTime"`
+}
+
+// Plugin 插件实例（manifest + 运行态）。
+type Plugin struct {
+	ID               int64    `json:"id"`
+	InstanceID       string   `json:"instanceId"`
+	AgentID          string   `json:"agentId"`
+	PluginID         string   `json:"pluginId"`
+	Name             string   `json:"name"`
+	Vendor           string   `json:"vendor"`
+	Version          string   `json:"version"`
+	Protocols        []string `json:"protocols"`
+	Capabilities     []string `json:"capabilities"`
+	StreamTransports []string `json:"streamTransports"`
+	EventTypes       []string `json:"eventTypes"`
+	// ConfigSchema 配置表单 JSON Schema（敏感值脱敏后对外）。
+	ConfigSchema string `json:"configSchema"`
+	Enabled      bool   `json:"enabled"`
+	DesiredState string `json:"desiredState"`
+	ActualState  string `json:"actualState"`
+	Source       string `json:"source"`
+	LastError    string `json:"lastError"`
+	Endpoint     string `json:"endpoint"`
+	Online       bool   `json:"online"`
+	LastSeen     int64  `json:"lastSeen"`
+	CreateTime   string `json:"createTime"`
+	UpdateTime   string `json:"updateTime"`
+}
+
+// Repository 插件/代理仓储（application 只依赖此接口）。
+type Repository interface {
+	UpsertAgent(a *Agent) error
+	GetAgent(agentID string) (*Agent, error)
+	ListAgents() ([]*Agent, error)
+	// MarkAgentsOffline 心跳超时的 agent 置离线，同时连带其插件置离线；返回受影响 agent 行数。
+	MarkAgentsOffline(cutoffMs int64) (int64, error)
+
+	UpsertPlugin(p *Plugin) error
+	GetPluginByInstance(instanceID string) (*Plugin, error)
+	GetPluginByAgentPlugin(agentID, pluginID string) (*Plugin, error)
+	// ListPlugins agentID 为空表示全部。
+	ListPlugins(agentID string) ([]*Plugin, error)
+	SetPluginDesired(instanceID, desired string) error
+	MarkPluginsOfflineByAgent(agentID string) error
+}

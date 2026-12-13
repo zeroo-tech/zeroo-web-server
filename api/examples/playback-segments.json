@@ -1,0 +1,7 @@
+{
+  "channelId": 9,
+  "channelKey": "34020000001320000001_34020000001320000009",
+  "segments": [
+    { "segmentId": 101, "slotId": 42, "startMs": 1798694400000, "endMs": 1798698000000, "durationMs": 3600000, "sizeBytes": 734003200 }
+  ]
+}

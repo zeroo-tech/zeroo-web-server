@@ -1,0 +1,14 @@
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example",
+  "expireAt": 1798761600000,
+  "user": {
+    "id": 1,
+    "username": "admin",
+    "nickname": "管理员",
+    "enabled": true,
+    "roleId": 1,
+    "roleName": "超级管理员",
+    "lastLogin": "2026-12-01 18:00:00",
+    "perms": ["*"]
+  }
+}

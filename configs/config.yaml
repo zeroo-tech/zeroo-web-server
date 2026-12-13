@@ -1,0 +1,20 @@
+server:
+  port: 18091
+  mode: debug
+
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: "cqw881013"
+  database: zws_base
+
+# Redis 为可选部署依赖：host 为空视为未配置（/infra 页状态显示「未配置」）。
+redis:
+  host: "127.0.0.1"
+  port: 6379
+  password: "cqw881013"
+
+jwt:
+  secret: "change-me-in-production"
+  expire_hours: 24

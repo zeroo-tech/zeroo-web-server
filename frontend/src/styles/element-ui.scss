@@ -1,0 +1,332 @@
+// cover some element-ui styles
+
+.el-breadcrumb__inner,
+.el-breadcrumb__inner a {
+  font-weight: 400 !important;
+}
+
+.el-upload {
+  input[type="file"] {
+    display: none !important;
+  }
+}
+
+.el-upload__input {
+  display: none;
+}
+
+
+// to fixed https://github.com/ElemeFE/element/issues/2461
+.el-dialog {
+  transform: none;
+  left: 0;
+  position: relative;
+  margin: 0 auto;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #E8EAED;
+  box-shadow: 0 12px 36px rgba(60, 64, 67, 0.14);
+
+  .el-dialog__header {
+    padding: 14px 20px 12px;
+    background: #F8F9FA;
+    border-bottom: 1px solid #E8EAED;
+  }
+
+  .el-dialog__title {
+    color: #202124;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .el-dialog__headerbtn {
+    top: 14px;
+    right: 16px;
+
+    .el-dialog__close {
+      color: #80868B;
+
+      &:hover {
+        color: #1A73E8;
+      }
+    }
+  }
+
+  .el-dialog__body {
+    padding: 18px 20px 8px;
+    color: #3C4043;
+  }
+
+  .el-dialog__footer {
+    padding: 12px 20px 16px;
+    border-top: 1px solid #F1F3F4;
+    background: #FAFAFA;
+  }
+}
+
+// 弹窗内表单控件轻微圆角，避免直角生硬
+.el-dialog {
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-input-group__append,
+  .el-input-group__prepend {
+    border-radius: 6px;
+    border-color: #DADCE0;
+  }
+
+  .el-input-group--append .el-input__inner {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .el-input-group__append {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    background: #F8F9FA;
+    color: #5F6368;
+    border-color: #DADCE0;
+  }
+
+  .el-button {
+    border-radius: 6px;
+  }
+
+  .el-button--primary {
+    background-color: #1A73E8;
+    border-color: #1A73E8;
+
+    &:hover,
+    &:focus {
+      background-color: #1765CC;
+      border-color: #1765CC;
+    }
+  }
+
+  .el-tag {
+    border-radius: 6px;
+  }
+}
+
+// refine element ui upload
+.upload-container {
+  .el-upload {
+    width: 100%;
+
+    .el-upload-dragger {
+      width: 100%;
+      height: 200px;
+    }
+  }
+}
+
+// dropdown
+.el-dropdown-menu {
+  border-radius: 8px;
+  border: 1px solid #E8EAED;
+  box-shadow: 0 8px 24px rgba(60, 64, 67, 0.1);
+
+  a {
+    display: block
+  }
+}
+
+// to fix el-date-picker css style
+.el-range-separator {
+  box-sizing: content-box;
+}
+
+// Zeroo 主题：Element UI 主色统一为规范蓝 #1A73E8
+.el-button--primary {
+  background-color: $brandBlue;
+  border-color: $brandBlue;
+
+  &:hover,
+  &:focus {
+    background-color: #1765CC;
+    border-color: #1765CC;
+  }
+
+  &:active {
+    background-color: $brandBlueDark;
+    border-color: $brandBlueDark;
+  }
+
+  &.is-disabled,
+  &.is-disabled:hover,
+  &.is-disabled:focus {
+    background-color: #AECBFA;
+    border-color: #AECBFA;
+  }
+}
+
+.el-button--text {
+  color: $brandBlue;
+}
+
+.el-link.el-link--primary {
+  color: $brandBlue;
+}
+
+.el-input__inner:focus,
+.el-textarea__inner:focus,
+.el-select .el-input.is-focus .el-input__inner,
+.el-select .el-input__inner:focus {
+  border-color: $brandBlue;
+}
+
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background-color: $brandBlue;
+  border-color: $brandBlue;
+}
+
+.el-checkbox__input.is-checked + .el-checkbox__label {
+  color: $brandBlue;
+}
+
+.el-radio__input.is-checked .el-radio__inner {
+  background-color: $brandBlue;
+  border-color: $brandBlue;
+}
+
+.el-radio__input.is-checked + .el-radio__label {
+  color: $brandBlue;
+}
+
+.el-switch.is-checked .el-switch__core {
+  background-color: $brandBlue;
+  border-color: $brandBlue;
+}
+
+.el-pagination.is-background .el-pager li:not(.disabled).active {
+  background-color: $brandBlue;
+}
+
+.el-pagination.is-background .el-pager li:not(.disabled):hover {
+  color: $brandBlue;
+}
+
+.el-tabs__item.is-active,
+.el-tabs__item:hover {
+  color: $brandBlue;
+}
+
+.el-tabs__active-bar {
+  background-color: $brandBlue;
+}
+
+.el-loading-spinner .path {
+  stroke: $brandBlue;
+}
+
+// Zeroo 字体与字号体系：正文 14 / 控件 13 / 辅助 12
+.el-button {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.el-button--medium {
+  font-size: 13px;
+}
+
+.el-button--small,
+.el-button--mini {
+  font-size: 12px;
+}
+
+.el-input__inner,
+.el-textarea__inner,
+.el-select-dropdown__item,
+.el-dropdown-menu__item {
+  font-size: 13px;
+}
+
+.el-input__inner::placeholder,
+.el-textarea__inner::placeholder {
+  color: #80868B;
+}
+
+.el-form-item__label {
+  font-size: 13px;
+  font-weight: 500;
+  color: $textSub;
+}
+
+.el-form-item__content {
+  font-size: 14px;
+}
+
+.el-table {
+  font-size: 13px;
+  color: #3C4043;
+}
+
+.el-table th.el-table__cell {
+  font-size: 12px;
+  font-weight: 600;
+  color: $textSub;
+  background: $pageBg;
+}
+
+.el-table td.el-table__cell {
+  font-size: 13px;
+}
+
+.el-table .cell {
+  line-height: 1.5;
+}
+
+.el-tag {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.el-pagination,
+.el-pagination button,
+.el-pager li {
+  font-size: 13px;
+}
+
+.el-radio__label,
+.el-checkbox__label,
+.el-tabs__item,
+.el-breadcrumb {
+  font-size: 13px;
+}
+
+.el-breadcrumb__inner,
+.el-breadcrumb__inner a {
+  color: $textSub;
+}
+
+.el-message,
+.el-message-box__message,
+.el-alert__title {
+  font-size: 13px;
+}
+
+/* 提示条宽度随文案自适应，避免短文案撑出大段留白 */
+.el-message {
+  min-width: auto;
+  max-width: 80vw;
+}
+
+.el-message-box__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: $textMain;
+}
+
+.el-card__header {
+  font-size: 15px;
+  font-weight: 600;
+  color: $textMain;
+}
+
+.el-descriptions__title,
+.el-descriptions-item__label,
+.el-descriptions-item__content {
+  font-size: 13px;
+}

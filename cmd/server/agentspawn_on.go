@@ -1,0 +1,101 @@
+//go:build plugaccess
+
+package main
+
+import (
+	"log"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"zweb-server/internal/config"
+	"zweb-server/internal/procjob"
+)
+
+// maybeSpawnLocalAgent 在 agent.mode=local（缺省）时拉起并守护 zero-agent。
+// agent 作为 server 子进程运行，配合 procjob（Windows Job / Linux Pdeathsig）
+// 保证 server 退出或崩溃时 agent 一并被回收，不留孤儿。
+func maybeSpawnLocalAgent(cfg *config.Config, agentToken string) {
+	mode := strings.ToLower(strings.TrimSpace(cfg.Agent.Mode))
+	if mode == "" {
+		mode = "local"
+	}
+	// 环境变量可临时覆盖配置（如调试时设 ZWS_AGENT_MODE=off 只起平台）。
+	if envMode := strings.ToLower(strings.TrimSpace(os.Getenv("ZWS_AGENT_MODE"))); envMode != "" {
+		mode = envMode
+	}
+	if mode != "local" {
+		log.Printf("[agent] 托管模式=%s，不派生 zero-agent", mode)
+		return
+	}
+	exe := strings.TrimSpace(cfg.Agent.Exe)
+	if exe == "" {
+		exe = "bin/zero-agent"
+		if runtime.GOOS == "windows" {
+			exe += ".exe"
+		}
+	}
+	if _, err := os.Stat(exe); err != nil {
+		log.Printf("[agent] 未找到 %s，跳过本地托管（可先构建 cmd/zero-agent，或设 agent.mode=remote）", exe)
+		return
+	}
+
+	args := make([]string, 0, 8)
+	if c := strings.TrimSpace(cfg.Agent.Config); c != "" {
+		args = append(args, "-config", c)
+	}
+	args = append(args, "-platform-url", "http://127.0.0.1:"+strconv.Itoa(cfg.Server.Port))
+	token := strings.TrimSpace(cfg.Agent.Token)
+	if token == "" {
+		token = agentToken
+	}
+	if token != "" {
+		args = append(args, "-token", token)
+	}
+	args = append(args, cfg.Agent.Args...)
+
+	job, err := procjob.New()
+	if err != nil {
+		log.Printf("[agent] Job 对象创建失败（%v），孤儿保护降级", err)
+	}
+
+	go func() {
+		backoff := time.Second
+		for {
+			cmd := exec.Command(exe, args...)
+			cmd.Env = os.Environ()
+			if job != nil {
+				job.Attach(cmd)
+			}
+			if err := cmd.Start(); err != nil {
+				log.Printf("[agent] 启动 zero-agent 失败: %v；%s 后重试", err, backoff)
+				time.Sleep(backoff)
+				backoff = nextBackoff(backoff)
+				continue
+			}
+			if job != nil {
+				job.Assign(cmd.Process)
+			}
+			log.Printf("[agent] zero-agent 已启动 pid=%d", cmd.Process.Pid)
+			started := time.Now()
+			err := cmd.Wait()
+			if time.Since(started) > time.Minute {
+				backoff = time.Second // 稳定运行过，重置退避
+			}
+			log.Printf("[agent] zero-agent 退出（%v）；%s 后重启", err, backoff)
+			time.Sleep(backoff)
+			backoff = nextBackoff(backoff)
+		}
+	}()
+}
+
+func nextBackoff(d time.Duration) time.Duration {
+	d *= 2
+	if d > 30*time.Second {
+		d = 30 * time.Second
+	}
+	return d
+}

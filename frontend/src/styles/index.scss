@@ -1,0 +1,102 @@
+@import './variables.scss';
+@import './mixin.scss';
+@import './transition.scss';
+@import './element-ui.scss';
+@import './sidebar.scss';
+
+body {
+  height: 100%;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-family: $fontFamily;
+  font-size: $fontSizeBase;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: $textMain;
+  background: $pageBg;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  margin: 0;
+  font-weight: 600;
+  color: $textMain;
+  letter-spacing: -0.2px;
+}
+
+h1 { font-size: 24px; letter-spacing: -0.5px; }
+h2 { font-size: 18px; }
+h3 { font-size: 16px; }
+h4 { font-size: 14px; }
+
+small { font-size: $fontSizeXs; }
+
+label { font-weight: 500; }
+
+html {
+  height: 100%;
+  box-sizing: border-box;
+  background: $pageBg;
+}
+
+#app {
+  height: 100%;
+}
+
+*, *:before, *:after {
+  box-sizing: inherit;
+}
+
+a:focus, a:active {
+  outline: none;
+}
+
+a, a:focus, a:hover {
+  cursor: pointer;
+  color: inherit;
+  text-decoration: none;
+}
+
+div:focus {
+  outline: none;
+}
+
+.clearfix {
+  &:after {
+    visibility: hidden;
+    display: block;
+    font-size: 0;
+    content: " ";
+    clear: both;
+    height: 0;
+  }
+}
+
+// 页面根容器统一内边距
+.app-container {
+  padding: $space5;
+}
+
+// 通用卡片（内容页）
+.app-card {
+  background: $surface;
+  border: 1px solid $borderColor;
+  border-radius: $radiusMd;
+  padding: $space5;
+}
+
+// 列表页顶部工具栏（搜索 / 筛选 / 刷新 / 批量操作）：位于页头之下、表格之上。
+// 页级操作放这里，禁止塞进页头右上角（见 docs/zws本体模型.md §4.10）。
+.toolbar {
+  margin-bottom: $space3;
+}
+
+// 表单 / 配置页底部操作栏：保存等写操作放这里，左对齐，禁止放页头右上角。
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: $space2;
+  margin-top: $space5;
+  padding-top: $space4;
+  border-top: 1px solid $borderColor;
+}

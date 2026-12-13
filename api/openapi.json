@@ -1,0 +1,493 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "zero-web-server 客户端 API 契约",
+    "version": "1.0.0",
+    "description": "桌面客户端（zplayer-base）使用的 API 面。所有接口统一响应包裹为 {code,msg,data}：code=0 成功，非 0 为业务错误；data 为本契约中各 schemas 定义的载荷。鉴权头：Authorization: Bearer <token>。本文件是 SSOT：改动后必须运行 `node api/gen/gen.mjs` 重新生成两端类型，并同步 api/examples。"
+  },
+  "servers": [{ "url": "/" }],
+  "components": {
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer" }
+    },
+    "parameters": {
+      "ChannelId": {
+        "name": "channelId",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "format": "int64" }
+      }
+    },
+    "schemas": {
+      "LoginRequest": {
+        "type": "object",
+        "required": ["username", "password"],
+        "properties": {
+          "username": { "type": "string" },
+          "password": { "type": "string", "description": "明文密码；服务端 bcrypt 校验（生产环境必须走 HTTPS）" }
+        }
+      },
+      "UserView": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "username": { "type": "string" },
+          "nickname": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "roleId": { "type": "integer", "format": "int64" },
+          "roleName": { "type": "string" },
+          "lastLogin": { "type": "string" },
+          "perms": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "LoginResult": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string" },
+          "expireAt": { "type": "integer", "format": "int64", "description": "token 过期时间（epoch 毫秒）" },
+          "user": { "$ref": "#/components/schemas/UserView" }
+        }
+      },
+      "TreeNode": {
+        "type": "object",
+        "description": "统一目录树节点：type=region|group|device|channel。id 带类型前缀（r:/g:/d:/c:）保证全局唯一。",
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["region", "group", "device", "channel"] },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "description": "region/group 为空；device=协议(gb28181|onvif)；channel=通道类型(video_sensor 等)" },
+          "deviceType": { "type": "string", "description": "device 节点：设备类型字典值(bullet/dome/ptz/remote_ptz/remote_dome/multi_panorama/multi_split/nvr/other)，其余类型为空" },
+          "online": { "type": "boolean" },
+          "hasChildren": { "type": "boolean" },
+          "deviceCount": { "type": "integer", "format": "int64" },
+          "regionId": { "type": "integer", "format": "int64" },
+          "groupId": { "type": "integer", "format": "int64" },
+          "deviceId": { "type": "integer", "format": "int64" },
+          "channelId": { "type": "integer", "format": "int64" },
+          "gbCode": { "type": "string" },
+          "deviceCode": { "type": "string", "description": "设备内码（通道节点携带父设备内码）" },
+          "channelCode": { "type": "string", "description": "通道内码" },
+          "capabilities": { "type": "array", "items": { "type": "string" }, "description": "通道能力（play/ptz/preset/event），仅 channel 节点有" }
+        }
+      },
+      "TreeNodeList": {
+        "type": "object",
+        "properties": { "list": { "type": "array", "items": { "$ref": "#/components/schemas/TreeNode" } } }
+      },
+      "CatalogSummary": {
+        "type": "object",
+        "description": "目录概览：当前 scope 下去重后的通道总数与在线通道数。在线口径与树节点一致（通道在线且所属设备在线）；归属只认 zws_catalog 挂载（多挂载已去重）。",
+        "properties": {
+          "channelTotal": { "type": "integer", "format": "int64", "description": "通道总数（去重）" },
+          "channelOnline": { "type": "integer", "format": "int64", "description": "在线通道数（去重）" }
+        }
+      },
+      "LiveStartRequest": {
+        "type": "object",
+        "properties": {
+          "role": { "type": "string", "enum": ["main", "sub", "third"], "description": "码流角色，缺省主码流" }
+        }
+      },
+      "StreamResult": {
+        "type": "object",
+        "properties": {
+          "stream": { "type": "string" },
+          "urls": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "按协议给出播放地址：rtsp/flv/ws/hls/whep"
+          }
+        }
+      },
+      "StopResult": {
+        "type": "object",
+        "properties": { "stopped": { "type": "boolean" } }
+      },
+      "PTZRequest": {
+        "type": "object",
+        "required": ["direction"],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["up", "down", "left", "right", "upleft", "upright", "downleft", "downright", "zoomin", "zoomout", "stop"]
+          },
+          "speed": { "type": "integer", "minimum": 1, "maximum": 10, "description": "水平/垂直速度 1~10，缺省 5" },
+          "zoom": { "type": "integer", "minimum": 1, "maximum": 10, "description": "变倍速度 1~10，缺省 5" }
+        }
+      },
+      "PresetItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      },
+      "PresetList": {
+        "type": "object",
+        "properties": { "list": { "type": "array", "items": { "$ref": "#/components/schemas/PresetItem" } } }
+      },
+      "PresetSaveRequest": {
+        "type": "object",
+        "required": ["presetId"],
+        "properties": {
+          "presetId": { "type": "integer", "description": "预置位编号（1~255）" },
+          "name": { "type": "string" }
+        }
+      },
+      "PTZStatus": {
+        "type": "object",
+        "description": "云台状态（GB 为角度/变焦倍数；ONVIF 为默认坐标空间下的归一化值）",
+        "properties": {
+          "pan": { "type": "number" },
+          "tilt": { "type": "number" },
+          "zoom": { "type": "number" },
+          "panTiltSpace": { "type": "string", "description": "ONVIF 坐标空间 URI（GB 为空）" },
+          "zoomSpace": { "type": "string" },
+          "movePanTilt": { "type": "string", "description": "ONVIF：IDLE / MOVING / UNKNOWN" },
+          "moveZoom": { "type": "string" },
+          "error": { "type": "string" },
+          "utcTime": { "type": "string" }
+        }
+      },
+      "PTZAbsoluteRequest": {
+        "type": "object",
+        "required": ["pan", "tilt", "zoom"],
+        "properties": {
+          "pan": { "type": "number", "description": "目标水平位置（ONVIF 默认绝对空间）" },
+          "tilt": { "type": "number" },
+          "zoom": { "type": "number" },
+          "speed": { "type": "integer", "minimum": 1, "maximum": 10, "description": "速度档位 1~10，缺省设备默认" }
+        }
+      },
+      "PTZRelativeRequest": {
+        "type": "object",
+        "required": ["pan", "tilt", "zoom"],
+        "properties": {
+          "pan": { "type": "number", "description": "相对位移（0=该轴不动）" },
+          "tilt": { "type": "number" },
+          "zoom": { "type": "number" },
+          "speed": { "type": "integer", "minimum": 1, "maximum": 10 }
+        }
+      },
+      "CruisePointItem": {
+        "type": "object",
+        "properties": {
+          "presetId": { "type": "string", "description": "预置位标识（GB 为编号字符串，ONVIF 为 token）" },
+          "staySec": { "type": "integer", "description": "停留秒数" },
+          "speed": { "type": "integer", "description": "移动速度档位 1~10，0=设备默认" }
+        }
+      },
+      "CruiseTrackItem": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "GB 为巡航组号，ONVIF 为 tour token" },
+          "name": { "type": "string" },
+          "state": { "type": "string", "description": "ONVIF：Idle / Touring / Paused" },
+          "points": { "type": "array", "items": { "$ref": "#/components/schemas/CruisePointItem" } }
+        }
+      },
+      "CruiseTrackList": {
+        "type": "object",
+        "properties": { "list": { "type": "array", "items": { "$ref": "#/components/schemas/CruiseTrackItem" } } }
+      },
+      "CruiseTrackCreateRequest": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } }
+      },
+      "CruisePointRequest": {
+        "type": "object",
+        "required": ["presetId"],
+        "properties": {
+          "presetId": { "type": "string" },
+          "staySec": { "type": "integer" },
+          "speed": { "type": "integer", "minimum": 1, "maximum": 10 }
+        }
+      },
+      "CruiseStartRequest": {
+        "type": "object",
+        "properties": {
+          "speed": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "dwellSec": { "type": "integer" }
+        }
+      },
+      "SimpleOK": {
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" } }
+      },
+      "CloudSegment": {
+        "type": "object",
+        "properties": {
+          "segmentId": { "type": "integer", "format": "int64", "description": "服务端生成的片段标识（不透明）。存储来源由服务端按通道反查，客户端不感知，原样回传即可" },
+          "slotId": { "type": "integer", "format": "int64" },
+          "format": { "type": "integer", "description": "片段格式 1 PS / 2 MP4 / 3 fMP4（仅供客户端展示/选择传输，回放地址仍由服务端生成）" },
+          "status": { "type": "integer", "description": "1 录制中（正在写、可边录边看） / 2 正常 / 3 残片" },
+          "periodKey": { "type": "string", "description": "归属日 YYYY-MM-DD（本地时区）" },
+          "startMs": { "type": "integer", "format": "int64" },
+          "endMs": { "type": "integer", "format": "int64" },
+          "durationMs": { "type": "integer", "format": "int64" },
+          "sizeBytes": { "type": "integer", "format": "int64" }
+        }
+      },
+      "PlaybackSegmentsResult": {
+        "type": "object",
+        "properties": {
+          "channelId": { "type": "integer", "format": "int64" },
+          "channelKey": { "type": "string" },
+          "segments": { "type": "array", "items": { "$ref": "#/components/schemas/CloudSegment" } }
+        }
+      },
+      "PlaybackStartRequest": {
+        "type": "object",
+        "required": ["segmentId", "startMs"],
+        "properties": {
+          "segmentId": { "type": "integer", "format": "int64", "description": "查询返回的片段标识，原样回传；服务端据此路由到对应存储来源" },
+          "startMs": { "type": "integer", "format": "int64", "description": "期望起播的绝对时间（epoch 毫秒），落在片段内任意位置" }
+        }
+      },
+      "PlaybackStartResult": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" },
+          "startMs": { "type": "integer", "format": "int64", "description": "实际起播的绝对时间" },
+          "durationMs": { "type": "integer", "format": "int64", "description": "从起播点剩余可播时长" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "登录",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } } },
+        "responses": { "200": { "description": "data=LoginResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResult" } } } } }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "summary": "登出（JWT 无状态，服务端确认即可；客户端本地清 token）",
+        "security": [{ "bearer": [] }],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/catalog/children": {
+      "get": {
+        "summary": "统一目录懒加载（行政区划/业务分组/设备/通道）",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "name": "parentType", "in": "query", "schema": { "type": "string", "enum": ["root", "region", "group", "device"] } },
+          { "name": "parentId", "in": "query", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["region", "group"] }, "description": "root 时选择以区划还是业务分组为顶层树；缺省 region，区划为空时自动回退分组" }
+        ],
+        "responses": { "200": { "description": "data=TreeNodeList", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TreeNodeList" } } } } }
+      }
+    },
+    "/api/v1/client/catalog/summary": {
+      "get": {
+        "summary": "目录概览（客户端根节点徽标：在线通道数/通道总数，按 scope）",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["region", "group"] }, "description": "与 catalog/children 的 scope 一致；缺省 region，区划为空时自动回退分组" }
+        ],
+        "responses": { "200": { "description": "data=CatalogSummary", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogSummary" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/live/start": {
+      "post": {
+        "summary": "开始实时预览",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveStartRequest" } } } },
+        "responses": { "200": { "description": "data=StreamResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StreamResult" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/live/heartbeat": {
+      "post": {
+        "summary": "观看者心跳（续租；返回当前播放地址，媒体节点切换时可切播）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveStartRequest" } } } },
+        "responses": { "200": { "description": "data=StreamResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StreamResult" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/live/stop": {
+      "post": {
+        "summary": "停止实时预览（释放观看者引用）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveStartRequest" } } } },
+        "responses": { "200": { "description": "data=StopResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StopResult" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/ptz": {
+      "post": {
+        "summary": "云台控制（仅客户端播放器，用户手动触发）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PTZRequest" } } } },
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/presets": {
+      "get": {
+        "summary": "预置位列表（仅用户打开云台面板时调用）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "responses": { "200": { "description": "data=PresetList", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PresetList" } } } } }
+      },
+      "post": {
+        "summary": "保存当前画面为预置位",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PresetSaveRequest" } } } },
+        "responses": { "200": { "description": "data=PresetItem", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PresetItem" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/presets/{presetId}/goto": {
+      "post": {
+        "summary": "调用预置位",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "presetId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/presets/{presetId}": {
+      "delete": {
+        "summary": "删除预置位",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "presetId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/ptz/status": {
+      "get": {
+        "summary": "云台状态（位置/移动状态；GB 2022 / ONVIF GetStatus）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "responses": { "200": { "description": "data=PTZStatus", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PTZStatus" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/ptz/absolute": {
+      "post": {
+        "summary": "绝对定位（仅 ONVIF；GB 不支持）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PTZAbsoluteRequest" } } } },
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/ptz/relative": {
+      "post": {
+        "summary": "相对定位（仅 ONVIF；GB 不支持）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PTZRelativeRequest" } } } },
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/tracks": {
+      "get": {
+        "summary": "巡航轨迹列表",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "responses": { "200": { "description": "data=CruiseTrackList", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CruiseTrackList" } } } } }
+      },
+      "post": {
+        "summary": "新建巡航轨迹（仅 ONVIF；GB 组号预置不支持新建）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CruiseTrackCreateRequest" } } } },
+        "responses": { "200": { "description": "data=CruiseTrackItem", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CruiseTrackItem" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/tracks/{trackId}": {
+      "delete": {
+        "summary": "删除巡航轨迹（仅 ONVIF）",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/tracks/{trackId}/points": {
+      "post": {
+        "summary": "加入巡航点",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CruisePointRequest" } } } },
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/tracks/{trackId}/points/{presetId}": {
+      "delete": {
+        "summary": "删除巡航点",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "presetId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/tracks/{trackId}/start": {
+      "post": {
+        "summary": "开始巡航（可选先更新速度/停留时间）",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CruiseStartRequest" } } } },
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/cruise/stop": {
+      "post": {
+        "summary": "停止巡航",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "responses": { "200": { "description": "data=SimpleOK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SimpleOK" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/playback/segments": {
+      "get": {
+        "summary": "云端录像片段查询（区间内）",
+        "security": [{ "bearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ChannelId" },
+          { "name": "start", "in": "query", "required": true, "schema": { "type": "integer", "format": "int64" }, "description": "起始 epoch 毫秒" },
+          { "name": "end", "in": "query", "required": true, "schema": { "type": "integer", "format": "int64" }, "description": "结束 epoch 毫秒" }
+        ],
+        "responses": { "200": { "description": "data=PlaybackSegmentsResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlaybackSegmentsResult" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/playback/start": {
+      "post": {
+        "summary": "云端回放起播（服务端生成回放地址，封装存储细节）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlaybackStartRequest" } } } },
+        "responses": { "200": { "description": "data=PlaybackStartResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PlaybackStartResult" } } } } }
+      }
+    },
+    "/api/v1/client/channels/{channelId}/playback/stop": {
+      "post": {
+        "summary": "云端回放停止（无服务端会话，幂等确认）",
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ChannelId" }],
+        "responses": { "200": { "description": "data=StopResult", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StopResult" } } } } }
+      }
+    }
+  }
+}

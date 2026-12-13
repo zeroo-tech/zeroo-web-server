@@ -1,0 +1,20 @@
+# zero-agent 配置示例。复制为 configs/agent.yaml 后按需修改（agent.yaml 不入库）。
+
+# agent 标识（缺省用主机名）
+agent_id: local-agent
+# 平台地址（zweb-server）
+platform_url: http://127.0.0.1:18091
+# 平台与 agent 共享口令（对应平台 ZWS_AGENT_TOKEN）；为空则不校验
+token: ""
+# 平台可达的 agent 地址（插件反代基址 <endpoint>/plugins/<id>）
+endpoint: http://127.0.0.1:19000
+# agent 本地 HTTP 监听
+listen: 0.0.0.0:19000
+# 本地插件目录（每个插件一个子目录，内含 plugin.yaml）
+plugin_dir: ./bin/agent-plugins
+# 期望状态持久化文件
+state_file: ./data/agent-state.json
+# 心跳周期
+heartbeat: 10s
+# 插件启动就绪超时
+start_timeout: 15s

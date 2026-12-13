@@ -1,0 +1,10 @@
+{
+  "list": [
+    { "id": "r:3", "type": "region", "name": "西湖区", "kind": "", "online": false, "hasChildren": true, "deviceCount": 2, "regionId": 3, "gbCode": "330106",
+      "groupId": 0, "deviceId": 0, "channelId": 0, "deviceCode": "", "channelCode": "", "capabilities": [] },
+    { "id": "d:7", "type": "device", "name": "1615_室内机", "kind": "gb28181", "online": true, "hasChildren": true, "deviceCount": 0, "deviceId": 7, "gbCode": "34020000001320000001",
+      "regionId": 0, "groupId": 0, "channelId": 0, "deviceCode": "34020000001320000001", "channelCode": "", "capabilities": [] },
+    { "id": "c:9", "type": "channel", "name": "通道一", "kind": "video_sensor", "online": true, "hasChildren": false, "deviceCount": 0, "channelId": 9, "gbCode": "34020000001320000009",
+      "regionId": 0, "groupId": 0, "deviceId": 7, "deviceCode": "34020000001320000001", "channelCode": "34020000001320000009", "capabilities": ["play", "ptz", "preset"] }
+  ]
+}

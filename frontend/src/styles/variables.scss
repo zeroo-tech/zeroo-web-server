@@ -1,0 +1,110 @@
+// ============================================================================
+// zws 视觉主题（对齐 Google Material 体系，继承自 zero-web-server 规范）
+// 唯一视觉令牌来源：颜色 / 排版 / 间距 / 圆角 / 阴影。业务样式一律引用变量。
+// ============================================================================
+
+// ---- 品牌色 ----
+$brandBlue: #1A73E8;
+$brandBlueDark: #174EA6;
+$brandGreen: #34A853;
+$brandRed: #EA4335;
+$brandYellow: #FBBC04;
+
+// ---- 文字 ----
+$textMain: #202124;
+$textSub: #5F6368;
+$textHint: #80868B;
+$textDisabled: #9AA0A6;
+
+// ---- 边框 / 面 / 背景 ----
+$borderColor: #E8EAED;
+$borderStrong: #DADCE0;
+$surface: #FFFFFF;
+$pageBg: #F8F9FA;
+$hoverBg: #F1F3F4;
+$activeBg: #E8F0FE; // 选中态浅蓝底
+$activeText: $brandBlue;
+$selectedBg: #E8F0FE;
+
+// ---- 状态色（可用于标签/徽标） ----
+$success: $brandGreen;
+$warning: $brandYellow;
+$danger: $brandRed;
+$info: $brandBlue;
+
+// ---- sidebar（双列侧栏） ----
+$sideBarWidth: 260px; // 一级 84 + 二级 176 的默认总宽
+$primaryRailWidth: 84px; // 一级图标栏宽
+$primaryRailCollapsed: 64px; // 收起后一级宽
+$secondaryPanelWidth: 176px; // 二级面板默认宽
+$navbarHeight: 50px; // 顶栏高
+$tagsViewHeight: 40px; // 页签条高
+
+$menuText: $textSub;
+$menuActiveText: $brandBlue;
+$subMenuActiveText: $brandBlue;
+$menuBg: $surface;
+$menuHover: $hoverBg;
+$subMenuBg: $pageBg;
+$subMenuHover: $hoverBg;
+
+// ---- 圆角 ----
+$radiusSm: 6px;
+$radiusMd: 8px;
+$radiusLg: 12px;
+
+// ---- 阴影 ----
+$shadowSm: 0 1px 4px rgba(60, 64, 67, 0.06);
+$shadowMd: 0 8px 24px rgba(60, 64, 67, 0.12);
+$shadowLg: 0 12px 40px rgba(60, 64, 67, 0.18);
+
+// ---- 字体 ----
+$fontFamily: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+$fontSizeBase: 14px;
+$fontSizeSm: 13px;
+$fontSizeXs: 12px;
+
+// ---- 间距（4 的倍数） ----
+$space1: 4px;
+$space2: 8px;
+$space3: 12px;
+$space4: 16px;
+$space5: 20px;
+$space6: 24px;
+
+// ---- 播放器（浅色弹窗 + 浅色加载台；播放中 video 区深色 letterbox；浅色玻璃控制条） ----
+// ---- web 播放器（黑白灰，与平台面/线/字令牌对齐，不引入额外强调色） ----
+$playerDialogBg: $pageBg;                 // #F8F9FA
+$playerHeaderFrom: #ffffff;
+$playerHeaderTo: $pageBg;
+$playerDialogBorder: $borderStrong;       // #DADCE0
+$playerDialogText: $textMain;             // #202124
+$playerDialogMuted: $textSub;             // #5F6368
+$playerLive: $textMain;                   // LIVE 用近黑灰，不用红色
+$playerIdle: $textDisabled;               // #9AA0A6
+$playerStageIdleBg: linear-gradient(150deg, #ffffff 0%, $pageBg 55%, $hoverBg 100%);
+$playerStageLiveBg: #0f141b;
+$playerStageIdleBorder: $borderColor;     // #E8EAED
+$playerLoadingText: $textMain;
+$playerRing: $textSub;                    // 加载环用灰，不用品牌蓝
+$playerRingSoft: rgba(32, 33, 36, 0.10);
+$playerErrorSoft: rgba(197, 34, 31, 0.06);
+$playerErrorText: #c5221f;
+$playerErrorHint: $textSub;
+$playerCtrlBg: rgba(255, 255, 255, 0.92);
+$playerCtrlBorder: rgba(32, 33, 36, 0.08);
+$playerCtrlHover: rgba(32, 33, 36, 0.08);
+$playerCtrlText: #3c4043;
+$playerCtrlTextSub: $textSub;
+$playerCtrlDivider: rgba(32, 33, 36, 0.12);
+$playerCtrlShadow: 0 8px 24px rgba(32, 33, 36, 0.16);
+$playerShadow: 0 24px 64px rgba(32, 33, 36, 0.24);
+$playerLiveSoft: rgba(32, 33, 36, 0.06);
+$playerLiveRing: rgba(32, 33, 36, 0.16);
+$playerIdleSoft: rgba(154, 160, 166, 0.14);
+// 回放时间刻度条：轨道浅灰、进度用近黑灰（黑白灰体系），事件标记沿用错误红以示语义
+$playerTrackBg: #E8EAED;                  // $borderColor
+$playerTrackFill: $textMain;              // #202124
+$playerBtnHover: rgba(32, 33, 36, 0.08);
+$playerInset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+$playerStageShadow: 0 2px 12px rgba(32, 33, 36, 0.10);

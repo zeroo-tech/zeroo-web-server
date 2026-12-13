@@ -1,0 +1,33 @@
+server:
+  port: 18091
+  mode: debug
+
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: "CHANGE_ME"
+  database: zws_base
+
+# Redis 为可选部署依赖：host 为空视为未配置（/infra 页状态显示「未配置」）。
+redis:
+  host: ""
+  port: 6379
+  password: ""
+
+jwt:
+  secret: "change-me-in-production"
+  expire_hours: 24
+
+# 协议宿主（zero-agent）托管方式（仅 plugaccess 构建生效）：
+#   local  ——（缺省）server 启动时自动拉起并守护 zero-agent，日常只需起 server；
+#   remote —— agent 由外部单独部署，server 不派生进程（边缘/远程站点）；
+#   off    —— 不启用 agent。
+agent:
+  mode: local
+  # zero-agent 可执行文件（相对仓库根目录；Windows 自动补 .exe）
+  exe: bin/zero-agent
+  # agent 自身配置；token 留空则用环境变量 ZWS_AGENT_TOKEN（本地托管时会注入给 agent）
+  config: configs/agent.yaml
+  token: ""
+  args: []
