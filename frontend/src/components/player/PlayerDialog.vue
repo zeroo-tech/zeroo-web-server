@@ -90,6 +90,7 @@
 import Jessibuca from './Jessibuca.vue'
 import H265Player from './H265Player.vue'
 import { startLive, stopLive, heartbeatLive } from '@/api/channel'
+import { sameStream } from '@/utils/playerUrl'
 
 function pad(n) { return String(n).padStart(2, '0') }
 function localClock() {
@@ -238,8 +239,9 @@ export default {
     },
     directUrl(val) {
       // 点播模式切换片段：清空再赋值，确保即使新旧地址相同也触发 Jessibuca 重播。
+      // 同一片段仅签名参数变化不算换片段，避免重复起播白屏。
       if (this.visible && this.isVod && val) {
-        if (this._vodStartedFor === val) return
+        if (sameStream(val, this._vodStartedFor)) return
         this.clipOriginUrl = val
         this.playVodUrl(val, 0)
       }
@@ -293,14 +295,24 @@ export default {
       heartbeatLive(this.channel.id, { role: this.channel.role || '' })
         .then((res) => {
           const url = pickLiveUrl(res && res.urls)
-          if (url && url !== this.streamUrl) {
-            this.streamUrl = url
-            this.loading = true
-            this.awaitingFirstFrame = true
-            this.firstFrame = false
-            this.clearFirstFrameTimer()
-            this.armStartTimeout()
+          if (!url) return
+          // 签名后每次心跳的 token/exp 都不同，但仍是同一路流：只更新保存的地址
+          // （供后续重连使用），不重启播放，避免每 20s 白屏一次。真正换了媒体节点/
+          // 路径才走下面的切播流程。
+          if (sameStream(url, this.streamUrl)) {
+            if (url !== this.streamUrl) {
+              console.debug('[player] 心跳签名刷新（同一路流，不重建）:', url)
+              this.streamUrl = url
+            }
+            return
           }
+          console.warn('[player] 心跳判定换流，重建播放:', this.streamUrl, '->', url)
+          this.streamUrl = url
+          this.loading = true
+          this.awaitingFirstFrame = true
+          this.firstFrame = false
+          this.clearFirstFrameTimer()
+          this.armStartTimeout()
         })
         .catch(() => {
           // 会话已不在（服务重启/被回收）：重新取流。

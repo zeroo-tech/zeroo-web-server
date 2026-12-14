@@ -32,6 +32,8 @@
 <script>
 // 端口自旧平台 views/common/jessibuca.vue（Jessibuca 单引擎）。
 // 保留其成熟的自愈看门狗、MSE 缓冲与 GB 起流慢重连逻辑；仅去掉 PTZ 拖拽（web 纯播放）。
+import { sameStream } from '@/utils/playerUrl'
+
 const jessibucaPlayer = {}
 
 export default {
@@ -65,7 +67,15 @@ export default {
   },
   watch: {
     videoUrl(val) {
-      if (val && val !== this.localVideoUrl) {
+      if (!val) return
+      // 签名刷新（token/exp 变化）但仍是同一路流：只更新保存的地址供自愈重连使用，
+      // 不重建引擎，避免每次心跳闪白。
+      if (sameStream(val, this.localVideoUrl)) {
+        this._healUrl = val
+        this.localVideoUrl = val
+        return
+      }
+      if (val !== this.localVideoUrl) {
         this.play(val)
       }
     }
@@ -340,8 +350,11 @@ export default {
       setTimeout(() => {
         if (this._isDestroyed) return
         if (myToken !== (this._playToken || 0)) return
-        if ((this._healUrl || this.localVideoUrl) !== url) return
-        this.play(url)
+        // 等待期间心跳可能刷新了签名（同一路流的新 token/exp）：用它重连，而不是
+        // 按整串比较直接放弃；只有期间真正换了流才放弃本轮。
+        const cur = this._healUrl || this.localVideoUrl
+        if (!cur || !sameStream(cur, url)) return
+        this.play(cur)
       }, delay)
     },
     playBtnClick() {

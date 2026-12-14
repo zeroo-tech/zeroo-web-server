@@ -22,6 +22,7 @@
 //   events: playStatusChange(bool) / playTimeChange(ms) / vodEnd
 // 由 PlayerDialog 按编码编排选用；本组件不感知上层是谁调用。
 import { loadH265Web } from './h265webLoader'
+import { sameStream } from '@/utils/playerUrl'
 
 // h265web.js 免费版 token（作者示例）；仅用于内部有限路数播放，非商用分发。
 const H265WEB_TOKEN = 'base64:QXV0aG9yOmNoYW5neWFubG9uZ3xudW1iZXJ3b2xmLEdpdGh1YjpodHRwczovL2dpdGh1Yi5jb20vbnVtYmVyd29sZixFbWFpbDpwb3JzY2hlZ3QyM0Bmb3htYWlsLmNvbSxRUTo1MzEzNjU4NzIsSG9tZVBhZ2U6aHR0cDovL3h2aWRlby52aWRlbyxEaXNjb3JkOm51bWJlcndvbGYjODY5NCx3ZWNoYXI6bnVtYmVyd29sZjExLEJlaWppbmcsV29ya0luOkJhaWR1'
@@ -45,7 +46,10 @@ export default {
   },
   watch: {
     videoUrl(val) {
-      if (this.videoUrl && val !== this._curUrl) this.play(val)
+      if (!val) return
+      // 同一路流的签名刷新不重建引擎（否则每次心跳闪白）；真正换流才重播。
+      if (sameStream(val, this._curUrl)) return
+      if (val !== this._curUrl) this.play(val)
     }
   },
   mounted() {
