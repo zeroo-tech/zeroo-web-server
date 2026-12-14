@@ -1,4 +1,4 @@
-# zero-agent 配置示例。复制为 configs/agent.yaml 后按需修改（agent.yaml 不入库）。
+# zws-agent 配置示例。复制为 configs/agent.yaml 后按需修改（agent.yaml 不入库）。
 # 本地托管（config.yaml 的 agent.mode=local）时由 zws-server 自动拉起，并把
 # platform_url / token 以命令行参数注入，本文件只需保留默认值即可。
 #
@@ -20,7 +20,7 @@ endpoint: http://127.0.0.1:19000
 # agent 本地 HTTP 监听
 listen: 0.0.0.0:19000
 # 本地插件目录（每个插件一个子目录，内含 plugin.yaml）
-plugin_dir: ./bin/agent-plugins
+plugin_dir: bin/agent/plugins
 # 期望状态持久化文件
 state_file: ./data/agent-state.json
 # 心跳周期

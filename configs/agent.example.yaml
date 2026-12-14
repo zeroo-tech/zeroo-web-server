@@ -1,4 +1,4 @@
-# zero-agent 配置示例。复制为 configs/agent.yaml 后按需修改（agent.yaml 不入库）。
+# zws-agent 配置示例。复制为 configs/agent.yaml 后按需修改（agent.yaml 不入库）。
 # 本地托管（config.yaml 的 agent.mode=local）时由 zws-server 自动拉起，并把
 # platform_url / token 以命令行参数注入，本文件只需保留默认值即可。
 #

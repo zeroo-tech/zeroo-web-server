@@ -110,7 +110,7 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 	httpiface.PluginAccess = true
 
 	agentToken := os.Getenv("ZWS_AGENT_TOKEN")
-	// 本地托管：server 自动拉起/守护 zero-agent（agent.mode=local，缺省）。
+	// 本地托管：server 自动拉起/守护 zws-agent（agent.mode=local，缺省）。
 	maybeSpawnLocalAgent(cfg, agentToken)
 	repo := persistence.NewPluginAccessRepository(db)
 	deviceRepo := persistence.NewDeviceRepository(db)

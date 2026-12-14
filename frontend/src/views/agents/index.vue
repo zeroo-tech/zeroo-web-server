@@ -48,9 +48,9 @@
             <el-button
               v-else
               type="text" size="small" icon="el-icon-video-pause"
-              title="仅停用该插件实例（内嵌形态即关闭其进程内服务），不影响代理进程"
+              title="仅禁用该插件实例（内嵌形态即关闭其进程内服务），不影响代理进程"
               @click="act(row, 'disable')"
-            >停用</el-button>
+            >禁用</el-button>
             <el-button
               type="text" size="small" icon="el-icon-refresh"
               title="仅重启该插件实例（内嵌形态即在代理进程内重建），不会重启代理"
@@ -120,7 +120,7 @@ export default {
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
     },
     act(row, action) {
-      const label = { enable: '启用', disable: '停用', restart: '重启' }[action] || action
+      const label = { enable: '启用', disable: '禁用', restart: '重启' }[action] || action
       const run = () => {
         setPluginState(row.agentId, row.pluginId, action)
           .then(() => {

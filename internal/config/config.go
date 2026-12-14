@@ -42,8 +42,8 @@ type ServerConfig struct {
 	Mode string `mapstructure:"mode"`
 }
 
-// AgentConfig 是本地协议宿主（zero-agent）的托管配置。
-//   - mode=local（默认）：zws-server 启动时自动拉起并守护 zero-agent；
+// AgentConfig 是本地协议宿主（zws-agent）的托管配置。
+//   - mode=local（默认）：zws-server 启动时自动拉起并守护 zws-agent；
 //   - mode=remote：agent 由外部单独部署，server 不派生进程；
 //   - mode=off：不启用 agent。
 type AgentConfig struct {

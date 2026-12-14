@@ -1,6 +1,6 @@
 //go:build plugaccess
 
-// Package agentcall 通过 HTTP 向 zero-agent 下发插件控制动作（切片 H）。
+// Package agentcall 通过 HTTP 向 zws-agent 下发插件控制动作（切片 H）。
 package agentcall
 
 import (
