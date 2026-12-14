@@ -19,6 +19,25 @@ jwt:
   secret: "change-me-in-production"
   expire_hours: 24
 
+# ── 播放地址防盗链签名 ─────────────────────────────────────────────────────
+# 只作用于“下发的播放 URL 是否带签名”，与控制面接口、流媒体引擎本身无关。
+# 默认关闭（内网一般不用）；开启后须同时打开 zmedia-fusion 的 [auth].enable，
+# 且 Redis 可用（密钥存在 Redis 里，见 secret_redis_key）。两端开关务必同开同关。
+play_sign:
+  # 总开关：false=下发裸地址（旧行为）；true=地址追加 ?token=..&exp=..
+  enable: false
+  # 令牌有效期（秒）：断链后原地址最多还能用这么久
+  token_ttl_seconds: 300
+  # 共享密钥在 Redis 的键名（值为 JSON: cur/prev/prevUntil/rotateAt）。
+  # 密钥由本服务首次启动自动随机生成，无需人工填写/保存。
+  secret_redis_key: "zws:media:play_secret"
+  # 密钥自动轮换周期（小时）；0=不轮换
+  rotate_hours: 24
+  # 轮换宽限（秒）：宽限内新旧两把密钥都接受，须 >= token_ttl_seconds，避免换钥瞬间误拒
+  grace_seconds: 600
+  # 向在线流媒体节点重发密钥的周期（秒）：流媒体重启后靠它补发内存密钥
+  zms_push_interval_seconds: 60
+
 # 协议宿主（zero-agent）托管方式（仅 plugaccess 构建生效）：
 #   local  ——（缺省）server 启动时自动拉起并守护 zero-agent，日常只需起 server；
 #   remote —— agent 由外部单独部署，server 不派生进程（边缘/远程站点）；

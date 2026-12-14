@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"zweb-server/internal/application/playurl"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	domainmedia "zweb-server/internal/domain/media"
@@ -832,6 +833,9 @@ func (s *Service) listCloud(ctx context.Context, ch *channel.Channel, dev *devic
 	}
 	playBase := ""
 	if node, e := s.pickStorageNode(); e == nil {
+		// 注意：此基址供前端自行拼 `_<slot>.flv?start=&end=`，当前 Web 端未接线播放。
+		// 启用播放防盗链（media.url_sign_enable）后，该路径须改为按 slot 返回完整签名 URL，
+		// 否则直链无 token 会被 ZMS 拒绝。见《仓库映射与发布规则.md》§5.5 决策 a。
 		playBase = fmt.Sprintf("http://%s:%d/playback/%s", node.IP, node.HTTPPort, key)
 	}
 	return &CloudRecordResult{ChannelID: ch.ID, ChannelKey: key, PlayBase: playBase, Segments: segs}, nil
@@ -1050,10 +1054,10 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 	if rtspPort <= 0 {
 		rtspPort = 8554
 	}
-	url := fmt.Sprintf("rtsp://%s:%d/%s/%s?start=%d", node.IP, rtspPort, app, stream, offset)
+	url := playurl.Append(fmt.Sprintf("rtsp://%s:%d/%s/%s?start=%d", node.IP, rtspPort, app, stream, offset), app, stream)
 	// ZCS 的 FLV 路由按秒指定起播/结束偏移（相对该片段对象）。
-	flv := fmt.Sprintf("http://%s:%d/%s/%s.flv?start=%d&end=%d",
-		node.IP, node.HTTPPort, app, stream, offset/1000, (offset+remain)/1000)
+	flv := playurl.Append(fmt.Sprintf("http://%s:%d/%s/%s.flv?start=%d&end=%d",
+		node.IP, node.HTTPPort, app, stream, offset/1000, (offset+remain)/1000), app, stream)
 	return &PlaybackResult{URL: url, StartMs: rec.StartMs + offset, DurationMs: remain, FlvURL: flv}, nil
 }
 

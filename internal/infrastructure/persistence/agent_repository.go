@@ -15,6 +15,7 @@ func toAgent(m *model.Agent) *plugin.Agent {
 	return &plugin.Agent{
 		ID: m.ID, AgentID: m.AgentID, Hostname: m.Hostname, IP: m.IP, Version: m.Version,
 		Endpoint: m.Endpoint, Status: m.Status, LastSeen: m.LastSeen,
+		Token: m.Token, Revoked: m.Revoked,
 		CreateTime: m.CreateTime, UpdateTime: m.UpdateTime,
 	}
 }

@@ -14,6 +14,8 @@ type Agent struct {
 	Version    string `gorm:"column:version;size:32" json:"version"`
 	Endpoint   string `gorm:"column:endpoint;size:255" json:"endpoint"`
 	Status     string `gorm:"column:status;size:16" json:"status"`
+	Token      string `gorm:"column:token;size:128" json:"-"`
+	Revoked    bool   `gorm:"column:revoked" json:"revoked"`
 	LastSeen   int64  `gorm:"column:last_seen" json:"lastSeen"`
 	CreateTime string `gorm:"column:create_time;size:50" json:"createTime"`
 	UpdateTime string `gorm:"column:update_time;size:50" json:"updateTime"`

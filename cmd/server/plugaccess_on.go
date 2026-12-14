@@ -123,7 +123,7 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 	previewSvc.SetPluginStreamer(&pluginPreviewAdapter{repo: repo, devices: deviceRepo, factory: factory})
 
 	svc := agentapp.NewService(repo, agentcall.New(), agentToken)
-	h := handler.NewAgentHandler(svc, agentToken)
+	h := handler.NewAgentHandler(svc)
 
 	// 插件协议设备接入（protocol=plugin）：创建/同步通道。
 	provisioner := pluginaccessapp.NewService(repo, deviceRepo, channelRepo, factory)
@@ -151,6 +151,8 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 		api.GET("/agents", h.ListAgents)
 		api.GET("/agents/:agentId/plugins", h.ListPlugins)
 		api.POST("/agents/:agentId/plugins/:pluginId/:action", h.SetState)
+		// 吊销代理：清空其独占口令并拒绝后续接入。
+		api.POST("/agents/:agentId/revoke", h.Revoke)
 	}
 
 	// 后台巡检：agent/插件心跳超时置离线。

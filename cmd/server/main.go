@@ -25,6 +25,7 @@ import (
 	mediaapp "zweb-server/internal/application/media"
 	onvifapp "zweb-server/internal/application/onvif"
 	playbackapp "zweb-server/internal/application/playback"
+	"zweb-server/internal/application/playurl"
 	previewapp "zweb-server/internal/application/preview"
 	recordapp "zweb-server/internal/application/record"
 	roleapp "zweb-server/internal/application/role"
@@ -36,12 +37,46 @@ import (
 	"zweb-server/internal/infrastructure/netprobe"
 	"zweb-server/internal/infrastructure/onvifdrv"
 	"zweb-server/internal/infrastructure/persistence"
+	"zweb-server/internal/infrastructure/playsecret"
 	"zweb-server/internal/infrastructure/redisprobe"
+	"zweb-server/internal/infrastructure/redisstore"
 	"zweb-server/internal/infrastructure/storageclient"
 	"zweb-server/internal/infrastructure/token"
 	httpiface "zweb-server/internal/interfaces/http"
 	"zweb-server/internal/interfaces/http/handler"
 )
+
+// playSecretMgr 播放验签密钥管理器（仅 url_sign_enable 开启时非空）。
+var playSecretMgr *playsecret.Manager
+
+// secondsOr 把非正的秒数替换为默认值并转为 time.Duration。
+func secondsOr(v, def int) time.Duration {
+	if v <= 0 {
+		v = def
+	}
+	return time.Duration(v) * time.Second
+}
+
+// pushPlaySecret 把当前密钥（含轮换宽限的上一把）下发给所有在线 ZMS 节点。
+func pushPlaySecret(ctx context.Context, mediaSvc *mediaapp.Service, cli *mediaclient.ZMSClient, mgr *playsecret.Manager) {
+	cur, prev, ok := mgr.Secrets()
+	if !ok {
+		return
+	}
+	nodes, err := mediaSvc.ListMediaServers()
+	if err != nil {
+		log.Printf("下发播放验签密钥：读取媒体节点失败: %v", err)
+		return
+	}
+	for _, n := range nodes {
+		if !n.Online || n.IP == "" || n.HTTPPort <= 0 {
+			continue
+		}
+		if err := cli.SetPlaySecret(ctx, n.IP, n.HTTPPort, n.Secret, cur, prev); err != nil {
+			log.Printf("下发播放验签密钥到 ZMS(%s:%d) 失败: %v", n.IP, n.HTTPPort, err)
+		}
+	}
+}
 
 func main() {
 	cfgPath := flag.String("config", "configs/config.yaml", "配置文件路径")
@@ -163,6 +198,33 @@ func main() {
 
 	// 预览：GB28181 取流编排（开 RTP → SIP INVITE → 播放地址）。
 	mediaClient := mediaclient.NewZMSClient()
+
+	// 播放地址防盗链签名（默认关闭）。开启后：下发地址带 token/exp；周期把密钥推给在线 ZMS。
+	if cfg.PlaySign.Enable {
+		opt := playsecret.Options{
+			Key:    cfg.PlaySign.SecretRedisKey,
+			TTL:    secondsOr(cfg.PlaySign.TokenTTLSeconds, 300),
+			Rotate: time.Duration(cfg.PlaySign.RotateHours) * time.Hour,
+			Grace:  time.Duration(cfg.PlaySign.GraceSeconds) * time.Second,
+		}
+		playSecretMgr = playsecret.New(redisstore.New(cfg.Redis), opt)
+		if err := playSecretMgr.Start(context.Background()); err != nil {
+			log.Fatalf("播放防盗链已启用，但密钥初始化失败（请检查 Redis 配置与连通性）: %v", err)
+		}
+		playurl.Configure(playSecretMgr)
+		pushEvery := secondsOr(cfg.PlaySign.ZMSPushIntervalSeconds, 60)
+		go func() {
+			ticker := time.NewTicker(pushEvery)
+			defer ticker.Stop()
+			for {
+				pushPlaySecret(context.Background(), mediaSvc, mediaClient, playSecretMgr)
+				<-ticker.C
+			}
+		}()
+		log.Printf("播放地址防盗链已启用：TTL=%ds 轮换=%dh 推密钥周期=%s",
+			cfg.PlaySign.TokenTTLSeconds, cfg.PlaySign.RotateHours, pushEvery)
+	}
+
 	var previewInviter previewapp.Inviter
 	if sipMgr != nil {
 		previewInviter = sipMgr

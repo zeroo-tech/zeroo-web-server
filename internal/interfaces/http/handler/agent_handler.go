@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -13,31 +14,16 @@ import (
 
 // AgentHandler 代理/插件管理处理器（切片 H，受 plugaccess 门控）。
 type AgentHandler struct {
-	svc   *agentapp.Service
-	token string
+	svc *agentapp.Service
 }
 
-func NewAgentHandler(svc *agentapp.Service, token string) *AgentHandler {
-	return &AgentHandler{svc: svc, token: token}
-}
-
-// checkToken 校验 agent 上报口令（token 为空则放行）。
-func (h *AgentHandler) checkToken(c *gin.Context) bool {
-	if h.token == "" {
-		return true
-	}
-	if c.GetHeader("X-Agent-Token") != h.token {
-		c.AbortWithStatus(http.StatusUnauthorized)
-		return false
-	}
-	return true
+func NewAgentHandler(svc *agentapp.Service) *AgentHandler {
+	return &AgentHandler{svc: svc}
 }
 
 // Register POST /api/v1/agents/register（无 JWT，X-Agent-Token）。
+// 鉴权与独占口令签发在 service 内完成；首次/再接入时响应回带 token 供 agent 持久化。
 func (h *AgentHandler) Register(c *gin.Context) {
-	if !h.checkToken(c) {
-		return
-	}
 	var req agentapp.ReportRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, 7001, "参数错误： "+err.Error())
@@ -47,12 +33,23 @@ func (h *AgentHandler) Register(c *gin.Context) {
 		response.Fail(c, 7002, "agentId 不能为空")
 		return
 	}
-	desired, err := h.svc.Upsert(c.Request.Context(), req)
+	issued, desired, err := h.svc.Upsert(c.Request.Context(), req, c.GetHeader("X-Agent-Token"))
 	if err != nil {
-		response.Fail(c, 7003, err.Error())
+		switch {
+		case errors.Is(err, agentapp.ErrUnauthorized):
+			c.AbortWithStatus(http.StatusUnauthorized)
+		case errors.Is(err, agentapp.ErrAgentRevoked):
+			c.AbortWithStatus(http.StatusForbidden)
+		default:
+			response.Fail(c, 7003, err.Error())
+		}
 		return
 	}
-	response.OK(c, gin.H{"plugins": desired})
+	resp := gin.H{"plugins": desired}
+	if issued != "" {
+		resp["token"] = issued
+	}
+	response.OK(c, resp)
 }
 
 // Heartbeat POST /api/v1/agents/heartbeat（无 JWT，X-Agent-Token）。
@@ -96,6 +93,25 @@ func (h *AgentHandler) SetState(c *gin.Context) {
 		return
 	}
 	if err := h.svc.SetState(c.Request.Context(), agentID, pluginID, action); err != nil {
+		response.Fail(c, 7005, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"ok": true})
+}
+
+// Revoke POST /api/v1/agents/:agentId/revoke
+// 吊销某 agent：清空其独占口令并标记 revoked，拒绝其后续上报与再接入。
+func (h *AgentHandler) Revoke(c *gin.Context) {
+	agentID := c.Param("agentId")
+	if agentID == "" {
+		response.Fail(c, 7006, "agentId 不能为空")
+		return
+	}
+	if err := h.svc.Revoke(agentID); err != nil {
+		if errors.Is(err, agentapp.ErrAgentNotFound) {
+			response.Fail(c, 7003, err.Error())
+			return
+		}
 		response.Fail(c, 7005, err.Error())
 		return
 	}

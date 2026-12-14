@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"zweb-server/internal/application/playurl"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	domainmedia "zweb-server/internal/domain/media"
@@ -1069,10 +1070,10 @@ func playURLs(node domainmedia.MediaServer, app, stream string) map[string]strin
 	httpBase := fmt.Sprintf("http://%s:%d", node.IP, node.HTTPPort)
 	rtspBase := fmt.Sprintf("rtsp://%s:%d", node.IP, node.RTSPPort)
 	return map[string]string{
-		"flv":  fmt.Sprintf("%s/%s/%s.flv", httpBase, app, stream),
-		"ws":   fmt.Sprintf("ws://%s:%d/%s/%s.flv", node.IP, node.HTTPPort, app, stream),
-		"hls":  fmt.Sprintf("%s/%s/%s.m3u8", httpBase, app, stream),
-		"rtsp": fmt.Sprintf("%s/%s/%s", rtspBase, app, stream),
-		"whep": fmt.Sprintf("%s/index/api/whep?app=%s&stream=%s", httpBase, app, stream),
+		"flv":  playurl.Append(fmt.Sprintf("%s/%s/%s.flv", httpBase, app, stream), app, stream),
+		"ws":   playurl.Append(fmt.Sprintf("ws://%s:%d/%s/%s.flv", node.IP, node.HTTPPort, app, stream), app, stream),
+		"hls":  playurl.Append(fmt.Sprintf("%s/%s/%s.m3u8", httpBase, app, stream), app, stream),
+		"rtsp": playurl.Append(fmt.Sprintf("%s/%s/%s", rtspBase, app, stream), app, stream),
+		"whep": playurl.Append(fmt.Sprintf("%s/index/api/whep?app=%s&stream=%s", httpBase, app, stream), app, stream),
 	}
 }

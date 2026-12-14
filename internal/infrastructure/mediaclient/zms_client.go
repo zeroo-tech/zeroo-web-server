@@ -57,6 +57,18 @@ func (c *ZMSClient) call(ctx context.Context, ip string, httpPort int, secret, p
 	return &r, nil
 }
 
+// SetPlaySecret 向 ZMS 下发播放验签密钥（current + 轮换宽限的 prev）。
+// ZMS 端点：/index/api/auth/secret?current=&prev=（受 api secret 保护）。
+func (c *ZMSClient) SetPlaySecret(ctx context.Context, ip string, httpPort int, secret, current, prev string) error {
+	q := url.Values{}
+	q.Set("current", current)
+	if prev != "" {
+		q.Set("prev", prev)
+	}
+	_, err := c.call(ctx, ip, httpPort, secret, "auth/secret", q)
+	return err
+}
+
 func (c *ZMSClient) OpenRTP(ctx context.Context, ip string, httpPort int, secret, app, stream string, tcpMode int) (int, error) {
 	q := url.Values{}
 	q.Set("app", app)

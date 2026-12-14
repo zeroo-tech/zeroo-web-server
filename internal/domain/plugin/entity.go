@@ -23,14 +23,18 @@ const (
 
 // Agent 代理宿主。
 type Agent struct {
-	ID         int64  `json:"id"`
-	AgentID    string `json:"agentId"`
-	Hostname   string `json:"hostname"`
-	IP         string `json:"ip"`
-	Version    string `json:"version"`
-	Endpoint   string `json:"endpoint"`
-	Status     string `json:"status"`
-	LastSeen   int64  `json:"lastSeen"`
+	ID       int64  `json:"id"`
+	AgentID  string `json:"agentId"`
+	Hostname string `json:"hostname"`
+	IP       string `json:"ip"`
+	Version  string `json:"version"`
+	Endpoint string `json:"endpoint"`
+	Status   string `json:"status"`
+	LastSeen int64  `json:"lastSeen"`
+	// Token 是该 agent 独占的接入口令，只在服务端内部使用，绝不对外序列化。
+	Token string `json:"-"`
+	// Revoked 表示已吊销：拒绝该 agent 的上报与重新接入。
+	Revoked    bool   `json:"revoked"`
 	CreateTime string `json:"createTime"`
 	UpdateTime string `json:"updateTime"`
 }
@@ -69,6 +73,10 @@ type Repository interface {
 	ListAgents() ([]*Agent, error)
 	// MarkAgentsOffline 心跳超时的 agent 置离线，同时连带其插件置离线；返回受影响 agent 行数。
 	MarkAgentsOffline(cutoffMs int64) (int64, error)
+	// SetAgentToken 写入/轮换 agent 的独占口令。
+	SetAgentToken(agentID, token string) error
+	// RevokeAgentToken 吊销 agent：清空口令并置 revoked，拒绝其后续上报与再接入。
+	RevokeAgentToken(agentID string) error
 
 	UpsertPlugin(p *Plugin) error
 	GetPluginByInstance(instanceID string) (*Plugin, error)

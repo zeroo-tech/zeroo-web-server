@@ -53,7 +53,8 @@ func maybeSpawnLocalAgent(cfg *config.Config, agentToken string) {
 		token = agentToken
 	}
 	if token != "" {
-		args = append(args, "-token", token)
+		// 以「接入口令」注入：agent 首连时用它在平台换取各自的独占口令并持久化。
+		args = append(args, "-enroll-token", token)
 	}
 	args = append(args, cfg.Agent.Args...)
 

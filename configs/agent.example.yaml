@@ -10,7 +10,11 @@ agent_id: local-agent
 # 平台地址（zweb-server）
 platform_url: http://127.0.0.1:18091
 # 平台与 agent 共享口令（对应平台 ZWS_AGENT_TOKEN）；为空则不校验
+# 本 agent 独占的接入口令：首次接入后由平台下发并自动持久化到 state_file，一般留空即可。
 token: ""
+# 首连接入口令（对应平台 ZWS_AGENT_TOKEN）：尚未拿到独占口令时用它向平台换取；为空则不校验。
+# 本地托管模式下 server 会自动以 -enroll-token 注入，通常无需在此填写。
+enroll_token: ""
 # 平台可达的 agent 地址（插件反代基址 <endpoint>/plugins/<id>）
 endpoint: http://127.0.0.1:19000
 # agent 本地 HTTP 监听

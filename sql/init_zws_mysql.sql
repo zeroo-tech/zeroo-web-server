@@ -793,6 +793,8 @@ CREATE TABLE `zws_agent`
     `version`     VARCHAR(32)  NOT NULL DEFAULT '' COMMENT 'agent 版本',
     `endpoint`    VARCHAR(255) NOT NULL DEFAULT '' COMMENT '平台可达的 agent 地址（插件反代基址 <endpoint>/plugins/<id>）',
     `status`      VARCHAR(16)  NOT NULL DEFAULT 'offline' COMMENT 'online/offline',
+    `token`       VARCHAR(128) NOT NULL DEFAULT '' COMMENT '该 agent 独占的接入口令（空=未签发，首连时下发）',
+    `revoked`     TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已吊销：1=拒绝上报与再接入',
     `last_seen`   BIGINT       NOT NULL DEFAULT 0 COMMENT '最近心跳(unix ms)',
     `create_time` VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     `update_time` VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '更新时间',
@@ -800,6 +802,11 @@ CREATE TABLE `zws_agent`
     UNIQUE KEY `uk_agent_id` (`agent_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='代理宿主（agent）';
+
+-- 存量库升级（agent 独占口令 + 可吊销）：
+--   ALTER TABLE `zws_agent`
+--     ADD COLUMN `token`   VARCHAR(128) NOT NULL DEFAULT '' COMMENT '该 agent 独占的接入口令（空=未签发，首连时下发）' AFTER `status`,
+--     ADD COLUMN `revoked` TINYINT(1)   NOT NULL DEFAULT 0  COMMENT '是否已吊销：1=拒绝上报与再接入' AFTER `token`;
 
 DROP TABLE IF EXISTS `zws_plugin`;
 CREATE TABLE `zws_plugin`

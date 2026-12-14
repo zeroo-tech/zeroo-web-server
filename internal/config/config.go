@@ -9,11 +9,32 @@ import (
 
 // Config 应用配置（对应 configs/config.yaml）。
 type Config struct {
-	Server ServerConfig `mapstructure:"server"`
-	MySQL  MySQLConfig  `mapstructure:"mysql"`
-	Redis  RedisConfig  `mapstructure:"redis"`
-	JWT    JWTConfig    `mapstructure:"jwt"`
-	Agent  AgentConfig  `mapstructure:"agent"`
+	Server   ServerConfig   `mapstructure:"server"`
+	MySQL    MySQLConfig    `mapstructure:"mysql"`
+	Redis    RedisConfig    `mapstructure:"redis"`
+	JWT      JWTConfig      `mapstructure:"jwt"`
+	Agent    AgentConfig    `mapstructure:"agent"`
+	PlaySign PlaySignConfig `mapstructure:"play_sign"`
+}
+
+// PlaySignConfig 播放地址防盗链签名配置（只作用于“下发的播放 URL 签名”，
+// 与控制面接口、流媒体引擎本身无关；流媒体侧验签由 zmedia-fusion 的 [auth] 开关控制）。
+//
+//	enable                 总开关。false=下发裸地址（旧行为）；true=地址追加 token/exp。
+//	                       true 时须同时打开 zmedia-fusion 的 [auth].enable。
+//	token_ttl_seconds      令牌有效期（秒）。断链后原地址最多还能用这么久。
+//	secret_redis_key       共享密钥在 Redis 的键名；密钥值由本服务首次启动随机生成并写入，
+//	                       无需人工设置（详见《仓库映射与发布规则.md》§8）。
+//	rotate_hours           密钥自动轮换周期（小时）；0=不轮换。
+//	grace_seconds          轮换宽限（秒）：宽限内新旧两把密钥都接受，须 ≥ token_ttl_seconds。
+//	zms_push_interval_seconds  向在线流媒体节点重发密钥的周期（秒）；用于节点重启后补发。
+type PlaySignConfig struct {
+	Enable                 bool   `mapstructure:"enable"`
+	TokenTTLSeconds        int    `mapstructure:"token_ttl_seconds"`
+	SecretRedisKey         string `mapstructure:"secret_redis_key"`
+	RotateHours            int    `mapstructure:"rotate_hours"`
+	GraceSeconds           int    `mapstructure:"grace_seconds"`
+	ZMSPushIntervalSeconds int    `mapstructure:"zms_push_interval_seconds"`
 }
 
 type ServerConfig struct {

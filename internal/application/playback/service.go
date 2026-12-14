@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"zweb-server/internal/application/playurl"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	domainmedia "zweb-server/internal/domain/media"
@@ -238,8 +239,8 @@ func playURLs(node domainmedia.MediaServer, app, stream string) map[string]strin
 	}
 	httpBase := "http://" + node.IP + ":" + strconv.Itoa(node.HTTPPort)
 	return map[string]string{
-		"rtsp": "rtsp://" + node.IP + ":" + strconv.Itoa(rtspPort) + "/" + app + "/" + stream,
-		"flv":  httpBase + "/" + app + "/" + stream + ".flv",
-		"hls":  httpBase + "/" + app + "/" + stream + ".m3u8",
+		"rtsp": playurl.Append("rtsp://"+node.IP+":"+strconv.Itoa(rtspPort)+"/"+app+"/"+stream, app, stream),
+		"flv":  playurl.Append(httpBase+"/"+app+"/"+stream+".flv", app, stream),
+		"hls":  playurl.Append(httpBase+"/"+app+"/"+stream+".m3u8", app, stream),
 	}
 }

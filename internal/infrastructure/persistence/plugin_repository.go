@@ -107,6 +107,21 @@ func (r *PluginAccessRepository) MarkAgentsOffline(cutoffMs int64) (int64, error
 	return int64(len(ids)), nil
 }
 
+// SetAgentToken 写入/轮换 agent 的独占口令。
+func (r *PluginAccessRepository) SetAgentToken(agentID, token string) error {
+	return r.db.Model(&model.Agent{}).Where("agent_id = ?", agentID).
+		Updates(map[string]any{"token": token, "update_time": time.Now().Format(pluginTimeLayout)}).Error
+}
+
+// RevokeAgentToken 吊销 agent：清空口令、置 revoked，令其后续上报与再接入被拒。
+func (r *PluginAccessRepository) RevokeAgentToken(agentID string) error {
+	return r.db.Model(&model.Agent{}).Where("agent_id = ?", agentID).
+		Updates(map[string]any{
+			"token": "", "revoked": true, "status": plugin.AgentOffline,
+			"update_time": time.Now().Format(pluginTimeLayout),
+		}).Error
+}
+
 // ===== Plugin =====
 
 func (r *PluginAccessRepository) UpsertPlugin(p *plugin.Plugin) error {
