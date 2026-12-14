@@ -36,3 +36,6 @@ Thumbs.db
 # 本地配置（含真实口令，禁止入库；用 config.example.yaml / agent.example.yaml 复制生成）
 /configs/config.yaml
 /configs/agent.yaml
+
+# 私有片段仓（本地 git clone，闭源，不入库）
+/closed/
