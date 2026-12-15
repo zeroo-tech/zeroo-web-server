@@ -156,9 +156,10 @@ func (s *Service) IngestMediaServer(p *HookPayload) (*domainmedia.MediaServer, e
 }
 
 // IngestStorageNode 处理 ZCS 启动注册/心跳。
+// 节点标识统一为 <ip>_<server_id>：ZCS 缺省 server_id 相同，靠对外 IP 区分分布式部署的多个节点。
 func (s *Service) IngestStorageNode(p *HookPayload) (*domainmedia.StorageNode, error) {
 	n := &domainmedia.StorageNode{
-		NodeID: strings.TrimSpace(p.MediaServerID),
+		NodeID: domainmedia.StorageNodeID(p.IP, p.MediaServerID),
 		IP:     p.IP, HookIP: p.HookIP, Secret: p.Secret,
 		HTTPPort: p.HTTPPort, RTSPPort: p.RTSPPort,
 		CapacityGB: p.CapacityGB, UsedGB: p.UsedGB,
@@ -166,7 +167,7 @@ func (s *Service) IngestStorageNode(p *HookPayload) (*domainmedia.StorageNode, e
 		PlaybackApp: "playback",
 		Version:     p.Version, Online: true, LastHB: s.now().UnixMilli(),
 	}
-	if n.NodeID == "" {
+	if strings.TrimSpace(p.MediaServerID) == "" {
 		return nil, errors.New("缺少 mediaServerId")
 	}
 	n.Name = defaultNodeName("ZCS", n.IP, n.NodeID)

@@ -34,7 +34,7 @@ func (MediaServer) TableName() string { return "zws_media_server" }
 // StorageNode 存储节点（zws_storage_node，ZCS 通过 hook 自注册）。
 type StorageNode struct {
 	ID          int64  `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	NodeID      string `gorm:"column:node_id;size:64;uniqueIndex:uk_storage_node_id" json:"nodeId"`
+	NodeID      string `gorm:"column:node_id;size:128;uniqueIndex:uk_storage_node_id" json:"nodeId"`
 	Name        string `gorm:"column:name;size:128" json:"name"`
 	IP          string `gorm:"column:ip;size:64" json:"ip"`
 	HookIP      string `gorm:"column:hook_ip;size:64" json:"hookIp"`

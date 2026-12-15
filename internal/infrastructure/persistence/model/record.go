@@ -57,16 +57,16 @@ type CloudRecord struct {
 	ChannelID       int64  `gorm:"column:channel_id;index:idx_channel_time,priority:1" json:"channelId"`
 	DeviceInternal  string `gorm:"column:device_internal;size:64" json:"deviceInternal"`
 	ChannelInternal string `gorm:"column:channel_internal;size:64" json:"channelInternal"`
-	ChannelKey      string `gorm:"column:channel_key;size:160;uniqueIndex:uk_channel_locator,priority:1" json:"channelKey"`
+	ChannelKey      string `gorm:"column:channel_key;size:160;uniqueIndex:uk_node_channel_locator,priority:2" json:"channelKey"`
 	Format          int    `gorm:"column:format" json:"format"`
-	Locator         string `gorm:"column:locator;size:512;uniqueIndex:uk_channel_locator,priority:2" json:"locator"`
+	Locator         string `gorm:"column:locator;size:512;uniqueIndex:uk_node_channel_locator,priority:3" json:"locator"`
 	SlotID          int64  `gorm:"column:slot_id" json:"slotId"` // PS 专用，非 PS 为 0
 	PeriodKey       string `gorm:"column:period_key;size:16;index:idx_channel_period,priority:2" json:"periodKey"`
 	StartMs         int64  `gorm:"column:start_ms;index:idx_channel_time,priority:2;index:idx_start_ms" json:"startMs"`
 	EndMs           int64  `gorm:"column:end_ms" json:"endMs"`
 	DurationMs      int64  `gorm:"column:duration_ms" json:"durationMs"`
 	SizeBytes       int64  `gorm:"column:size_bytes" json:"sizeBytes"`
-	StorageNodeID   string `gorm:"column:storage_node_id;size:128" json:"storageNodeId"`
+	StorageNodeID   string `gorm:"column:storage_node_id;size:128;uniqueIndex:uk_node_channel_locator,priority:1" json:"storageNodeId"`
 	Status          int    `gorm:"column:status" json:"status"`
 	CreateTime      string `gorm:"column:create_time;size:50" json:"createTime"`
 }

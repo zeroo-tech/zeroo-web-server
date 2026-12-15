@@ -228,7 +228,7 @@
 
 **`zws_storage_node` 存储节点（ZCS）** — 来自 `on_storage_started / on_storage_keepalive`
 
-- `id` PK AI；`node_id VARCHAR(64)` UK（ZCS 自报 `mediaServerId`，默认 `zstorage`）
+- `id` PK AI；`node_id VARCHAR(128)` UK（**统一节点标识 `<ip>_<server_id>`**：ZCS 上报的对外 IP + 自报 `mediaServerId`。ZCS 缺省 `server_id` 都是 `zcs_server`，不能作为分布式唯一身份，必须并入 IP）
 - `name VARCHAR(128)`（默认「ZCS-<ip>」，可改，重注册保留）；`ip / hook_ip`；`secret VARCHAR(128)` 敏感
 - `http_port / rtsp_port INT`（控制端口 / RTSP 回放端口）
 - 容量：`capacity_gb / used_gb BIGINT`；`slots / free_slots INT`（槽位总数 / 空闲）
@@ -361,13 +361,13 @@
 - `device_id / channel_id BIGINT`（**真实落值**，用于按通道+时间检索）
 - `device_internal / channel_internal / channel_key VARCHAR(160)`
 - `format TINYINT`：1 PS / 2 MP4 / 3 fMP4
-- `locator VARCHAR(512)`：存储定位（**片段唯一身份**）——PS=`slot:<id>`，MP4/fMP4=对象路径
-- `slot_id BIGINT`：ZCS 槽位号（PS 专用，非 PS 为 0，仅供 PS 回放/删除回退）
+- `locator VARCHAR(512)`：存储定位（**片段身份，由 ZCS 生成、平台当不透明字符串**）——PS=`slot:<id>`，MP4/fMP4=对象路径。多盘位下 locator 由 ZCS 保证节点内唯一（可带盘位前缀），平台不按 `slot:` 前缀强解析
+- `slot_id BIGINT`：ZCS 槽位号（PS 专用，非 PS 为 0；仅作兼容展示/回退，删除与回放优先按 `record/query` 解析出的 object id）
 - `period_key VARCHAR(16)`：归属日 `YYYY-MM-DD`（本地时区，目录/按天聚合）
 - `start_ms / end_ms / duration_ms / size_bytes BIGINT`（**统一毫秒**，无秒/毫秒混用）
-- `storage_node_id VARCHAR(128)`；`status TINYINT`：1 录制中 / 2 正常 / 3 残片
+- `storage_node_id VARCHAR(128)`：所属存储节点标识（`<ip>_<server_id>`）；`status TINYINT`：1 录制中 / 2 正常 / 3 残片
 - `create_time VARCHAR(50)`
-- 约束：`UNIQUE KEY (channel_key, locator)`；`KEY (channel_id, start_ms)`（天时间轴查询）；`KEY (channel_id, period_key)`（按天聚合）；`KEY (start_ms)`
+- 约束：`UNIQUE KEY (storage_node_id, channel_key, locator)`（**片段身份必须含节点**：各 ZCS 的槽位号独立编号，离开节点维度会跨节点互相覆盖）；`KEY (channel_id, start_ms)`（天时间轴查询）；`KEY (channel_id, period_key)`（按天聚合）；`KEY (start_ms)`。回放/删除/对账一律按片段的 `storage_node_id` 路由到所属节点，不用“第一台在线节点”。
 
 #### 2.11 G 切片：角色与接入鉴权
 

@@ -204,12 +204,13 @@ func (r *RecordRepository) SetChannelActiveState(channelKey string, state int) e
 
 // ===== 云端录像片段 =====
 
-// UpsertCloudRecord 按 (channel_key, locator) 幂等写入。
+// UpsertCloudRecord 按 (storage_node_id, channel_key, locator) 幂等写入。
+// 片段身份含节点：不同 ZCS 节点的槽位号各自编号（slot:5 每个节点都有），离开节点维度会跨节点互相覆盖。
 func (r *RecordRepository) UpsertCloudRecord(c *record.CloudRecord) error {
 	now := time.Now().Format(recordTimeLayout)
 	locator := normalizeLocator(c)
 	var existing model.CloudRecord
-	err := r.db.Where("channel_key = ? AND locator = ?", c.ChannelKey, locator).First(&existing).Error
+	err := r.db.Where("storage_node_id = ? AND channel_key = ? AND locator = ?", c.StorageNodeID, c.ChannelKey, locator).First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		m := &model.CloudRecord{
 			DeviceID: c.DeviceID, ChannelID: c.ChannelID,
@@ -231,7 +232,7 @@ func (r *RecordRepository) UpsertCloudRecord(c *record.CloudRecord) error {
 	}).Error
 }
 
-// CreateCloudRecordIfAbsent 仅当 (channel_key, locator) 不存在时插入；
+// CreateCloudRecordIfAbsent 仅当 (storage_node_id, channel_key, locator) 不存在时插入；
 // 已存在（webhook 已登记）则原样保留，不覆盖 status/时长/大小。补录专用。
 func (r *RecordRepository) CreateCloudRecordIfAbsent(c *record.CloudRecord) error {
 	m := &model.CloudRecord{
@@ -241,7 +242,7 @@ func (r *RecordRepository) CreateCloudRecordIfAbsent(c *record.CloudRecord) erro
 		StartMs: c.StartMs, EndMs: c.EndMs, DurationMs: c.DurationMs, SizeBytes: c.SizeBytes,
 		StorageNodeID: c.StorageNodeID, Status: c.Status, CreateTime: time.Now().Format(recordTimeLayout),
 	}
-	// 依赖唯一键 uk(channel_key, locator)：冲突即跳过（MySQL: INSERT IGNORE 语义）。
+	// 依赖唯一键 uk_node_channel_locator：冲突即跳过（MySQL: INSERT IGNORE 语义）。
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(m).Error
 }
 

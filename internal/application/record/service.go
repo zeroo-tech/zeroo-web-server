@@ -292,6 +292,7 @@ type Service struct {
 // 使切段时“停旧段、起新段”两个并发请求互不误伤（若按通道索引，stop 可能关掉刚起的新源）。
 type playbackSession struct {
 	channelID int64
+	nodeID    string
 	app       string
 	stream    string
 }
@@ -485,7 +486,8 @@ func (s *Service) Enable(ctx context.Context, deviceID int64) error {
 			}
 		}
 		planChs = append(planChs, &domainrecord.PlanChannel{
-			DeviceID: dev.ID, ChannelID: ch.ID, ChannelInternal: ch.InternalCode, ChannelKey: key, RecState: state,
+			DeviceID: dev.ID, ChannelID: ch.ID, ChannelInternal: ch.InternalCode, ChannelKey: key,
+			StorageNodeID: node.NodeID, RecState: state,
 		})
 	}
 
@@ -550,14 +552,15 @@ func (s *Service) CleanDeviceRecordings(ctx context.Context, deviceID int64) err
 		return err
 	}
 	if plan != nil {
-		node, _ := s.pickStorageNode()
 		chs, err := s.plans.ListPlanChannels(plan.ID)
 		if err != nil {
 			return err
 		}
 		for _, c := range chs {
-			if node != nil && c.ChannelKey != "" {
-				_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
+			if c.ChannelKey != "" {
+				if node, err := s.storageNodeByID(c.StorageNodeID); err == nil {
+					_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
+				}
 			}
 			if c.ChannelID > 0 {
 				_ = s.live.StopLive(ctx, c.ChannelID)
@@ -667,24 +670,29 @@ func (s *Service) Reconcile(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	node, err := s.pickStorageNode()
-	if err != nil {
-		return // 无存储节点：不处理（状态保持）
-	}
 	// 源流存活集合：ZMS 不可达则不处理，避免误判导致反复重启取流。
 	alive, err := s.live.AliveStreams(ctx)
 	if err != nil {
 		return
 	}
-	tasks, err := s.store.RecordList(ctx, node.IP, node.HTTPPort, node.Secret)
-	if err != nil {
-		return // ZCS 不可达：不误判
-	}
-	running := make(map[string]bool, len(tasks))
-	for _, t := range tasks {
-		if t.Recording {
-			running[t.Channel] = true
+	// 每个存储节点的在录任务：按需拉取一次、循环内复用（分布式部署下列表要按节点各取各的）。
+	runningByNode := make(map[string]map[string]bool)
+	runningFor := func(node *domainmedia.StorageNode) (map[string]bool, bool) {
+		if m, ok := runningByNode[node.NodeID]; ok {
+			return m, true
 		}
+		tasks, err := s.store.RecordList(ctx, node.IP, node.HTTPPort, node.Secret)
+		if err != nil {
+			return nil, false // ZCS 不可达：不误判
+		}
+		m := make(map[string]bool, len(tasks))
+		for _, t := range tasks {
+			if t.Recording {
+				m[t.Channel] = true
+			}
+		}
+		runningByNode[node.NodeID] = m
+		return m, true
 	}
 
 	for _, p := range plans {
@@ -699,6 +707,15 @@ func (s *Service) Reconcile(ctx context.Context) {
 		scheds, _ := s.plans.ListSchedules(p.ID)
 		shouldRecord := scheduleShouldRecordAt(p, scheds, s.now())
 		for _, c := range chs {
+			// 通道录制归属节点：按计划通道记录的存储节点路由，未记录时回退首台在线节点。
+			node, err := s.storageNodeByID(c.StorageNodeID)
+			if err != nil {
+				continue // 无可用存储节点：本轮保持状态
+			}
+			running, ok := runningFor(node)
+			if !ok {
+				continue // 该节点 ZCS 不可达：本轮不动
+			}
 			// 写回"计划应录"状态，供页面区分"计划该录 vs 实际在录"。
 			s.setActiveState(c.ChannelKey, c.ActiveState, boolToInt(shouldRecord))
 			// 不在时段内：若正在录则停止（边沿：从未录到不录）。
@@ -736,24 +753,26 @@ func (s *Service) Reconcile(ctx context.Context) {
 // 表现为列表里出现多个「录制中」段。以 ZCS record/query 为权威把这类段落定为正常/残片。
 // 不限计划是否启用（设备停录/离线后遗留的滞留行同样要收敛），由看护器周期调用。
 func (s *Service) SettleStaleRecordings(ctx context.Context) {
-	node, err := s.pickStorageNode()
-	if err != nil {
-		return // 无在线存储节点：下一轮再试
-	}
 	rows, err := s.plans.ListStaleRecordingRecords(s.now().UnixMilli() - staleRecordingMs)
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	// 按 channel_key 分组：同一通道一次 record/query 覆盖其全部滞留段。
+	// 按（存储节点 + 通道）分组：同一节点同一通道一次 record/query 覆盖其全部滞留段。
 	groups := make(map[string][]*domainrecord.CloudRecord)
 	for _, r := range rows {
 		if r.ChannelKey == "" {
 			continue
 		}
-		groups[r.ChannelKey] = append(groups[r.ChannelKey], r)
+		k := r.StorageNodeID + "\x00" + r.ChannelKey
+		groups[k] = append(groups[k], r)
 	}
 	nowMs := s.now().UnixMilli()
-	for key, rs := range groups {
+	for _, rs := range groups {
+		node, err := s.storageNodeByID(rs[0].StorageNodeID)
+		if err != nil {
+			continue // 节点不可用：本组跳过
+		}
+		key := rs[0].ChannelKey
 		fromMs := rs[0].StartMs
 		for _, r := range rs {
 			if r.StartMs < fromMs {
@@ -1022,7 +1041,7 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 	if key == "" {
 		return nil, errors.New("设备或通道内码缺失")
 	}
-	node, err := s.pickStorageNode()
+	node, err := s.storageNodeByID(rec.StorageNodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1075,7 +1094,7 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 			delete(s.playSessions, sid)
 		}
 	}
-	s.playSessions[rec.ID] = playbackSession{channelID: rec.ChannelID, app: app, stream: stream}
+	s.playSessions[rec.ID] = playbackSession{channelID: rec.ChannelID, nodeID: node.NodeID, app: app, stream: stream}
 	s.playMu.Unlock()
 	for _, old := range stale {
 		_ = s.store.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, old.app, old.stream)
@@ -1134,7 +1153,7 @@ func (s *Service) stopCloud(ctx context.Context, ch *channel.Channel, _ *device.
 	if !ok {
 		return nil
 	}
-	node, err := s.pickStorageNode()
+	node, err := s.storageNodeByID(sess.nodeID)
 	if err != nil {
 		return err
 	}
@@ -1178,7 +1197,7 @@ func (s *Service) DeleteCloud(ctx context.Context, segmentID int64) error {
 	if rec == nil {
 		return errors.New("录像片段不存在")
 	}
-	node, err := s.pickStorageNode()
+	node, err := s.storageNodeByID(rec.StorageNodeID)
 	if err != nil {
 		return err
 	}
@@ -1203,8 +1222,8 @@ func (s *Service) DeleteCloud(ctx context.Context, segmentID int64) error {
 }
 
 // PurgeCloud 全量删除云端录像：清空某通道（或某设备全部通道）的录像片段记录。
-// 物理删除尽力而为（ZCS 侧失败不影响记录清理，例如磁盘已重置/文件已不在），
-// 最终清空平台记录并返回删除的片段数。
+// 物理删除尽力而为：按片段所属存储节点分组，用 record/query 解析对象 id 后按对象删除
+// （多节点/多盘下槽位号不跨节点唯一，不能按槽号盲删）；ZCS 不可达时只清平台记录。
 func (s *Service) PurgeCloud(ctx context.Context, deviceID, channelID int64) (int64, error) {
 	var chIDs []int64
 	if channelID > 0 {
@@ -1220,10 +1239,6 @@ func (s *Service) PurgeCloud(ctx context.Context, deviceID, channelID int64) (in
 	} else {
 		return 0, errors.New("需指定设备或通道")
 	}
-	var node *domainmedia.StorageNode
-	if n, err := s.pickStorageNode(); err == nil {
-		node = n
-	}
 	var total int64
 	for _, cid := range chIDs {
 		recs, err := s.plans.ListCloudRecords(cid, 0, 0)
@@ -1233,22 +1248,29 @@ func (s *Service) PurgeCloud(ctx context.Context, deviceID, channelID int64) (in
 		if len(recs) == 0 {
 			continue
 		}
-		slots := make([]uint32, 0, len(recs))
-		objs := make([]int64, 0, len(recs))
+		// 按片段所属节点分组：每个节点的对象 id 独立解析、独立删除。
+		byNode := make(map[string][]*domainrecord.CloudRecord, 1)
 		for _, rec := range recs {
-			if rec.SlotID > 0 {
-				slots = append(slots, uint32(rec.SlotID))
-			} else if node != nil {
+			byNode[rec.StorageNodeID] = append(byNode[rec.StorageNodeID], rec)
+		}
+		for nodeID, list := range byNode {
+			node, err := s.storageNodeByID(nodeID)
+			if err != nil {
+				continue // 节点不在线/不存在：物理删除跳过，记录照清
+			}
+			objs := make([]int64, 0, len(list))
+			for _, rec := range list {
 				if objID, found, e := s.resolveSegmentObject(ctx, node, rec); e == nil && found && objID > 0 {
 					objs = append(objs, objID)
 				}
 			}
-		}
-		if node != nil && len(slots) > 0 {
-			_, _ = s.store.RecordDelete(ctx, node.IP, node.HTTPPort, node.Secret, slots)
-		}
-		if node != nil && len(objs) > 0 {
-			_, _ = s.store.RecordDeleteObjects(ctx, node.IP, node.HTTPPort, node.Secret, objs)
+			for i := 0; i < len(objs); i += purgeDeleteBatch {
+				end := i + purgeDeleteBatch
+				if end > len(objs) {
+					end = len(objs)
+				}
+				_, _ = s.store.RecordDeleteObjects(ctx, node.IP, node.HTTPPort, node.Secret, objs[i:end])
+			}
 		}
 		if err := s.plans.DeleteCloudRecordsByChannel(cid); err != nil {
 			return total, err
@@ -1257,6 +1279,9 @@ func (s *Service) PurgeCloud(ctx context.Context, deviceID, channelID int64) (in
 	}
 	return total, nil
 }
+
+// purgeDeleteBatch 单次 record/delete?objects= 的批量上限。
+const purgeDeleteBatch = 200
 
 // deleteObjectOrSlot 优先按对象 id 删除；对象 id 缺失时回退按槽号删除。
 func (s *Service) deleteObjectOrSlot(ctx context.Context, node *domainmedia.StorageNode, rec *domainrecord.CloudRecord, objID int64) (int, error) {
@@ -1315,7 +1340,7 @@ func (s *Service) IngestRecordObject(p *RecordObjectEvent) error {
 		PeriodKey: periodKeyOf(p.StartTime, s.planTimeZone(deviceID)),
 		StartMs:   p.StartTime, EndMs: p.EndTime,
 		DurationMs: duration, SizeBytes: p.FileSize,
-		StorageNodeID: firstNonEmpty(p.NodeID, p.IP), Status: status,
+		StorageNodeID: domainmedia.StorageNodeID(p.IP, p.NodeID), Status: status,
 	})
 }
 
@@ -1326,10 +1351,6 @@ func (s *Service) BackfillCloud(ctx context.Context) {
 	s.backfillMu.Lock()
 	defer s.backfillMu.Unlock()
 
-	node, err := s.pickStorageNode()
-	if err != nil {
-		return // 无在线存储节点：下一轮再试
-	}
 	plans, err := s.plans.ListPlans()
 	if err != nil {
 		return
@@ -1345,6 +1366,11 @@ func (s *Service) BackfillCloud(ctx context.Context) {
 			continue
 		}
 		for _, c := range chs {
+			// 对账打向该通道录制所属节点（多节点部署下各通道分散在不同 ZCS 上）。
+			node, err := s.storageNodeByID(c.StorageNodeID)
+			if err != nil {
+				continue // 所属节点不可用：本通道本轮跳过
+			}
 			devInt, chInt := splitChannelKey(c.ChannelKey)
 			for t := from; t < now; t += backfillSliceMs {
 				end := t + backfillSliceMs
@@ -1463,6 +1489,17 @@ func (s *Service) pickStorageNode() (*domainmedia.StorageNode, error) {
 	return nil, ErrNoStorageNode
 }
 
+// storageNodeByID 按节点标识取存储节点；缺失/查不到时回退首台在线节点（兼容旧数据）。
+// 分布式部署下片段操作必须打到片段所属节点，不能统一用“第一台”。
+func (s *Service) storageNodeByID(nodeID string) (*domainmedia.StorageNode, error) {
+	if nodeID = strings.TrimSpace(nodeID); nodeID != "" {
+		if n, err := s.nodes.GetStorageNodeByNodeID(nodeID); err == nil && n != nil {
+			return n, nil
+		}
+	}
+	return s.pickStorageNode()
+}
+
 // liveStream 与预览一致的流标识：<设备内码>_<通道内码>（= ZCS channel）。
 func liveStream(dev *device.Device, ch *channel.Channel) string {
 	d := strings.TrimSpace(dev.InternalCode)
@@ -1478,13 +1515,4 @@ func splitChannelKey(key string) (devInt, chInt string) {
 		return key[:i], key[i+1:]
 	}
 	return key, ""
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

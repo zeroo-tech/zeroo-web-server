@@ -137,6 +137,22 @@ func (r *MediaRepository) GetStorageNode(id int64) (*media.StorageNode, error) {
 	return storageModelToDomain(&m), nil
 }
 
+// GetStorageNodeByNodeID 按节点标识取节点；不存在返回 (nil, nil)。
+func (r *MediaRepository) GetStorageNodeByNodeID(nodeID string) (*media.StorageNode, error) {
+	if nodeID == "" {
+		return nil, nil
+	}
+	var m model.StorageNode
+	err := r.db.Where("node_id = ?", nodeID).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return storageModelToDomain(&m), nil
+}
+
 func (r *MediaRepository) ListStorageNodes() ([]*media.StorageNode, error) {
 	var rows []model.StorageNode
 	if err := r.db.Order("id asc").Find(&rows).Error; err != nil {
@@ -156,7 +172,7 @@ func (r *MediaRepository) RenameStorageNode(id int64, name string) error {
 }
 
 // DeleteStorageNode 条件删除离线存储节点，并连带删除该节点名下云端录像片段记录。
-// 片段表 storage_node_id 是字符串快照（NodeID；旧版 webhook 缺 mediaServerId 时落 IP），两种值都匹配。
+// 片段表 storage_node_id 存节点标识（<ip>_<server_id>），按 node_id 精确匹配。
 func (r *MediaRepository) DeleteStorageNode(id int64) (bool, error) {
 	deleted := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
@@ -171,11 +187,7 @@ func (r *MediaRepository) DeleteStorageNode(id int64) (bool, error) {
 		if res.RowsAffected == 0 {
 			return nil // 在线节点：不删（服务层按在线拒绝返回）
 		}
-		nodeKeys := []string{n.NodeID}
-		if n.IP != "" && n.IP != n.NodeID {
-			nodeKeys = append(nodeKeys, n.IP)
-		}
-		if err := tx.Where("storage_node_id IN ?", nodeKeys).Delete(&model.CloudRecord{}).Error; err != nil {
+		if err := tx.Where("storage_node_id = ?", n.NodeID).Delete(&model.CloudRecord{}).Error; err != nil {
 			return err
 		}
 		deleted = true

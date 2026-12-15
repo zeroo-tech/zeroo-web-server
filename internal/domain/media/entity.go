@@ -2,6 +2,8 @@
 // 节点由服务 hook 自注册，页面只改名+查看状态；secret 敏感字段永不出参。
 package media
 
+import "strings"
+
 // MediaServer 媒体节点（ZMS）。
 type MediaServer struct {
 	ID            int64  `json:"id"`
@@ -29,6 +31,21 @@ type MediaServer struct {
 	LastHB        int64  `json:"lastHb"`
 	CreateTime    string `json:"createTime"`
 	UpdateTime    string `json:"updateTime"`
+}
+
+// StorageNodeID 统一存储节点标识：`<ip>_<server_id>`。
+// ZCS 的 server_id 缺省相同（zcs_server），靠对外 IP 区分不同节点的分布式部署；
+// ip 为空时（老版本 hook 未上报）退回 server_id 本身。
+func StorageNodeID(ip, serverID string) string {
+	ip = strings.TrimSpace(ip)
+	sid := strings.TrimSpace(serverID)
+	if ip == "" {
+		return sid
+	}
+	if sid == "" {
+		sid = "zcs_server"
+	}
+	return ip + "_" + sid
 }
 
 // StorageNode 存储节点（ZCS）。
@@ -78,6 +95,8 @@ type Repository interface {
 
 	UpsertStorageNode(n *StorageNode) (*StorageNode, error)
 	GetStorageNode(id int64) (*StorageNode, error)
+	// GetStorageNodeByNodeID 按节点标识（<ip>_<server_id>）取节点，片段回放/删除按片段所属节点路由用。
+	GetStorageNodeByNodeID(nodeID string) (*StorageNode, error)
 	ListStorageNodes() ([]*StorageNode, error)
 	RenameStorageNode(id int64, name string) error
 	// DeleteStorageNode 仅删除离线节点（条件删除，在线则不删）；并连带删除该节点名下

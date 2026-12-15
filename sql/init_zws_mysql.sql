@@ -648,7 +648,7 @@ DROP TABLE IF EXISTS `zws_storage_node`;
 CREATE TABLE `zws_storage_node`
 (
     `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `node_id`      VARCHAR(64)  NOT NULL COMMENT 'ZCS 节点标识（自注册上报 mediaServerId）',
+    `node_id`      VARCHAR(128) NOT NULL COMMENT '存储节点标识=<ip>_<server_id>（ZCS 上报的对外 IP + 自报 mediaServerId）',
     `name`         VARCHAR(128) NOT NULL DEFAULT '' COMMENT '节点名称（可改名）',
     `ip`           VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '对外 IP',
     `hook_ip`      VARCHAR(64)  NOT NULL DEFAULT '' COMMENT 'hook 来源 IP',
@@ -740,7 +740,7 @@ CREATE TABLE `zws_record_plan_channel`
     `channel_key`      VARCHAR(160) NOT NULL COMMENT '设备内码_通道内码（= ZCS channel）',
     `active_state`     TINYINT      NOT NULL DEFAULT 0 COMMENT '计划应录 0 不应录 / 1 应录（调度器按时段算）',
     `rec_state`        TINYINT      NOT NULL DEFAULT 0 COMMENT '实际录制 0 未录制 / 1 录制中 / 2 异常（看护器回写）',
-    `storage_node_id`  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '承载该通道录制的存储节点',
+    `storage_node_id`  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '承载该通道录制的存储节点标识（<ip>_<server_id>）',
     `last_start_ms`    BIGINT       NOT NULL DEFAULT 0 COMMENT '最近一次下发起录的时间(ms)',
     `create_time`      VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     `update_time`      VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '更新时间',
@@ -768,11 +768,11 @@ CREATE TABLE `zws_cloud_record`
     `end_ms`           BIGINT       NOT NULL DEFAULT 0 COMMENT '段止(ms, UTC)',
     `duration_ms`      BIGINT       NOT NULL DEFAULT 0 COMMENT '时长(ms)',
     `size_bytes`       BIGINT       NOT NULL DEFAULT 0 COMMENT '文件字节数',
-    `storage_node_id`  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '存储节点标识',
+    `storage_node_id`  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '所属存储节点标识（<ip>_<server_id>）',
     `status`           TINYINT      NOT NULL DEFAULT 2 COMMENT '1 录制中 / 2 正常 / 3 残片',
     `create_time`      VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_channel_locator` (`channel_key`, `locator`),
+    UNIQUE KEY `uk_node_channel_locator` (`storage_node_id`, `channel_key`, `locator`),
     KEY `idx_channel_time` (`channel_id`, `start_ms`),
     KEY `idx_channel_period` (`channel_id`, `period_key`),
     KEY `idx_start_ms` (`start_ms`)

@@ -49,17 +49,18 @@
 - **现在**：四张录像表无外键，删设备只清目录挂载，不动录像表；ZCS 上已封口片段继续占磁盘。
 - **改法（拍板结论）**：删设备前调用录像清理：停止该设备各通道的 ZCS 录制任务并释放预览引用 → 删除云端录像片段（按所属存储节点删槽位/对象，物理尽力而为）→ 清空计划/时段/通道记录。清理失败则中止删设备（可重试）。
 
-### 7. 录像片段互相覆盖丢历史 —— 待办
+### 7. 录像片段互相覆盖丢历史 —— 非问题（复核 ZCS 源码后确认）
 - **场景**：ZCS 回收旧片段槽位后，新片段复用同一槽号。
-- **现在**：`zws_cloud_record` 唯一键 `(channel_key, locator)`，PS 片段 `locator=slot:<槽号>`。
-- **会坏**：新片段写入变成更新旧行，旧片段记录被改写，历史丢失、回放找不到片段。
-- **改法**：唯一键改 `(channel_key, start_ms)`，或增加真正唯一的对象 id 列。
+- **复核结论**：查 ZCS 源码（`zeroo-media-fusion/closed/storage`）：槽位是预分配定长文件，一槽一段，回收即原地覆盖；ZCS 自己的 SQLite `record_object` 也是 `UNIQUE(locator)` 按 locator upsert。平台按 locator 覆盖写入与其语义一致；槽位复用=旧数据物理消失，覆盖记录即正确收敛（ZCS 录制中每 ~3s 上报滚动 end，复用后 3s 内平台行即被新段接管）。**不改**。
 
-### 8. 多存储节点时回放/删除找错节点 —— 待办
-- **场景**：部署两台 ZCS 存储节点。
-- **现在**：起录选中的节点不落库（`record_plan_channel.storage_node_id` 从不赋值）；回放/删除/对账每次重新“选第一台在线节点”；`storage_node_id` 列混存节点 ID 和 IP。
-- **会坏**：片段在第二台，操作却去第一台找 → 回放提示片段不存在、删不掉；跨节点错配。
-- **改法**：起录时把选中节点 ID 落库；回放/删除/对账按片段所属节点定位；`storage_node_id` 只存节点 ID 并加索引。
+### 8. 多节点/多盘位下片段身份与路由 —— 已修
+- **场景**：分布式部署多台 ZCS；单节点多盘位。
+- **现在（改前）**：① 片段唯一键 `(channel_key, locator)` 缺节点维度——各节点槽位号独立编号（`slot:5` 每台都有），跨节点撞键互相覆盖；② `storage_node_id` 写的是 NodeID/IP 二义值、无索引，ZCS 缺省 `server_id` 全是 `zcs_server`；③ 回放/删除/对账都用 `pickStorageNode()`（第一台在线节点）；④ `record_plan_channel.storage_node_id` 从不落库；⑤ 批量删除按槽号盲删，多盘不安全。
+- **改法（拍板结论）**：
+  - 节点标识统一 `<ip>_<server_id>`（`domain/media.StorageNodeID`），存储节点注册与片段回调同一口径；ZCS `on_record_object` 回调增加 `ip` 字段。
+  - 片段唯一键改 `(storage_node_id, channel_key, locator)`；`storage_node_id` 统一存节点标识，回放/删除/对账按片段所属节点路由（`storageNodeByID`）。
+  - 起录时把选中节点写入 `record_plan_channel.storage_node_id`；对账/看护按通道各自节点执行。
+  - 批量删除改为按 `record/query` 解析 object id 后按对象删除，不再按槽号盲删；locator 由 ZCS 保证节点内唯一，平台当不透明字符串。
 
 ### 9. 设备离线，通道仍显示在线 —— 待办
 - **场景**：设备断网超过离线窗口。
