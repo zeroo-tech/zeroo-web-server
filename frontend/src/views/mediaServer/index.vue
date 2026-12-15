@@ -15,13 +15,13 @@
             <el-input v-model="row.name" size="mini" maxlength="128" />
           </template>
         </el-table-column>
-        <el-table-column prop="nodeId" label="节点标识" min-width="180" show-overflow-tooltip />
-        <el-table-column label="类型" width="90" align="center">
+        <el-table-column prop="nodeId" label="节点标识" width="190" show-overflow-tooltip />
+        <el-table-column label="类型" width="120" align="center">
           <template v-slot:default="{ row }">
             <el-tag size="small" effect="plain" :type="typeTag(row.type)">{{ typeLabel(row.type) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="ip" label="IP" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="ip" label="IP" width="140" show-overflow-tooltip />
         <el-table-column prop="httpPort" label="HTTP 端口" width="100" align="center" />
         <el-table-column prop="rtspPort" label="RTSP 端口" width="100" align="center" />
         <el-table-column prop="rtmpPort" label="RTMP 端口" width="100" align="center" />
