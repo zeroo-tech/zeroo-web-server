@@ -222,7 +222,8 @@ func startEventIngest(infraRepo infra.Repository, deviceRepo device.Repository, 
 		log.Printf("插件事件入库：MQTT 未启用，跳过")
 		return
 	}
-	ingest := eventingestapp.NewService(deviceRepo, channelRepo, eventRepo)
+	ingest := eventingestapp.NewService(eventRepo)
+	handler := pluginaccessapp.NewEventHandler(deviceRepo, channelRepo, ingest)
 
 	bus, err := mqttbus.New(mqttCfg)
 	if err != nil {
@@ -235,9 +236,9 @@ func startEventIngest(infraRepo infra.Repository, deviceRepo device.Repository, 
 		prefix = "zws/events"
 	}
 	shared := "$share/" + group + "/" + prefix + "/#"
-	if err := bus.Subscribe(context.Background(), shared, ingest.HandleMessage); err != nil {
+	if err := bus.Subscribe(context.Background(), shared, handler.HandleMessage); err != nil {
 		log.Printf("插件事件入库：共享订阅失败(%v)，回退普通订阅", err)
-		if err := bus.Subscribe(context.Background(), prefix+"/#", ingest.HandleMessage); err != nil {
+		if err := bus.Subscribe(context.Background(), prefix+"/#", handler.HandleMessage); err != nil {
 			log.Printf("插件事件入库：MQTT 订阅失败: %v", err)
 			return
 		}

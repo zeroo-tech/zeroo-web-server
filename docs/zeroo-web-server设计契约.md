@@ -152,13 +152,14 @@
 - `name`、`category`（alarm/info）、`severity`（critical/major/warning/info）
 - `alarm_eligible`（是否投影为报警）、`requires_video`、`sort`、`enabled`
 - `create_time/update_time VARCHAR(50)`
-- **级别（severity）是类型属性，入库时以字典为准**（协议侧上报值仅兜底）；未注册类型统一落 `other`（原始码保留在 `raw_json`），`other` 不投影报警。
+- **级别（severity）是类型属性，入库时以字典为准**（协议侧上报值仅兜底）；未注册类型统一落 `other`（原始码保留在 `raw_json`），`other` 不投影报警。种子含 `alarm`（GB 未识别报警类型的兜底码，`alarm_eligible=1`）。
+- **统一入库**：GB 报警 / ONVIF 事件 / 插件 MQTT 事件三条路径都只把上报转换成 `event.IngestInput`，交给 `application/eventingest.Service.Ingest` 一处做「字典归一 → 是否投影报警 → 事件与报警同事务落库」（`EventRepository.SaveEventWithAlarm`，报警 `event_ref` 回填事件 id，任一失败整体回滚；自然键命中重复则都不写）。
 
 **`zws_event` 事件（统一信封）**
 
 - `id` PK AI（**事件身份即平台自增 id**，不设外部事件号；各协议只负责把事件落到这一行）
 - `device_id` FK→device（级联删）；`channel_id` FK→channel（可空，**ON DELETE SET NULL**：通道重同步被删时保留历史事件/报警，靠冗余 `channel_internal_code` 展示）
-- `event_type VARCHAR(64)`（指向 event_type.code，可为未注册值）
+- `event_type VARCHAR(64)`（指向 event_type.code；入库前按字典归一，未注册一律落 `other`）
 - `severity VARCHAR(16)`、`status VARCHAR(16)`（new/handled/ignored）
 - `occurred_at BIGINT`、`received_at BIGINT`（ms）
 - `device_internal_code / channel_internal_code`（冗余，便于检索）
@@ -206,7 +207,7 @@
 1. 设备上线（GB REGISTER 成功 / ONVIF 连接成功）后，平台对 `enabled=1` 的 kind 自动 `SubscribeEvents`，写回 `remote_id/status=active/expire_at`。
 2. 定时刷新（GB SUBSCRIBE 到期前重订）；`last_notify` 记最近一次 NOTIFY/Pull。
 3. 关闭订阅：`UnsubscribeEvents`，`status` 置 ended，`enabled=0`。
-4. 事件到达：驱动 → `EventSink.HandleEvent` → 按 event_type 写入 `zws_event`；`alarm_eligible` 的同步投影 `zws_alarm`。
+4. 事件到达：驱动把上报转换为 `event.IngestInput` → `eventingest.Service.Ingest` 按字典归一写入 `zws_event`，`alarm_eligible` 事件同事务投影 `zws_alarm`。
 
 
 #### 2.7 E 切片：媒体节点与存储节点（自注册）
@@ -453,7 +454,7 @@
 
 - 插件设备 → A 切片：`zws_device` + `zws_access_binding`（`protocol='plugin'`、`mode='active'`、`external_id=deviceUID`、`plugin_instance_id=<instance_id>`、`config_json={driverParams,protocol:厂商协议}`）+ `zws_channel`（`external_key=插件通道号`）。设备接入列表按协议 `plugin` 统一展示，**不另起设备表**。
 - 平台 → 插件 RPC 端口：`domain/port.IPCClient`（`Login / Logout / ListChannels / StartLive / StopLive / EnableEventSubscription / DisableEventSubscription`），实现 `infrastructure/adapter/ipcplugin` 走 JSON-over-HTTP（经 agent 反代）。**预览取流**：平台经 `preview.PluginStreamer` 在在线 ZMS 上 `rtp/open` 开收流口，把 `{sdp_ip:hook_ip, rtp_port, mode:UDP}` 随 `/v1/live/start` 下发；插件用 SDK 私有协议取 PS 流打 RTP/PS 推给 ZMS（`transport=rtp_push`），或回退 `transport=rtsp_url` 由 ZMS `proxy/add` 拉流。插件通道与 GB/ONVIF 共用 `POST /channels/:id/live/start|stop` 与同一播放器，web 播放器不感知传输方式。
-- 事件：**事件订阅**（术语与 GB/ONVIF 统一，不用「布防/撤防」）下发 MQTT / 对象存储凭据给插件；插件发布 `zws.event.v1` 到 `<prefix>/<deviceInternalCode>`；平台 `infrastructure/adapter/mqttbus` 订阅后写入 `zws_event`（`source='plugin'`）+ `zws_alarm` 投影（`alarm_eligible`）。
+- 事件：**事件订阅**（术语与 GB/ONVIF 统一，不用「布防/撤防」）下发 MQTT / 对象存储凭据给插件；插件发布 `zws.event.v1` 到 `<prefix>/<deviceInternalCode>`；平台 `infrastructure/adapter/mqttbus` 订阅后由 `pluginaccess.EventHandler` 解析信封，交统一事件入库写入 `zws_event`（`source='plugin'`）+ 同事务投影 `zws_alarm`（`alarm_eligible`）。
 - **会话保持与心跳**：插件进程只在内存里维护设备登录会话（`Login` 后才有），agent/server 重启即全部丢失；而插件设备没有协议层心跳。因此：
   - **周期探活**：平台每 30s 对启用中的插件设备发一次 `ListChannels` 探活，可达即刷新在线与 `zws_access_binding.last_seen`（设备列表「最近心跳」）；插件离线或探活失败置设备离线，杜绝「已下线仍显示在线」。
   - **补登录**：探活/订阅/预览等 RPC 返回 `DEVICE_UNREACHABLE: device not logged in`（= 插件重启丢会话）时，用绑定 `config_json.driverParams` 补一次 `Login` 后重试；只在「未登录」时补，设备真正离线时不反复登录（避免相机账号锁定）。

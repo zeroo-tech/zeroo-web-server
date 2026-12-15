@@ -473,6 +473,7 @@ INSERT INTO `zws_event_type` (`code`, `name`, `category`, `severity`, `alarm_eli
 ('scene_change',   '场景变更',   'alarm', 'info',    1, 1, 12, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('defocus',        '虚焦侦测',   'alarm', 'warning', 1, 1, 13, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('alarm_input',    '报警输入',   'alarm', 'major',   1, 0, 14, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('alarm',          '其它报警',   'alarm', 'major',   1, 0, 15, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('other',          '其它事件',   'info',  'info',    0, 0, 99, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'));
 
 -- ===========================================================================

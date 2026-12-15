@@ -1,18 +1,14 @@
-//go:build plugaccess
-
-// Package eventingest 插件事件入库：解析 zws.event.v1 信封，按设备/通道内码落地
-// zws_event（source=plugin）并投影 alarm_eligible 事件到 zws_alarm。切片 H。
+// Package eventingest 统一事件入库：各协议（GB28181 / ONVIF / 插件 MQTT）只把上报
+// 归一成 event.IngestInput，由本服务统一做「事件类型字典归一 → 投影报警 → 事件与报警
+// 同事务落库」。事件类型与严重级别、是否投影报警均以 zws_event_type 字典为 SSOT。
 package eventingest
 
 import (
-	"encoding/json"
-	"log"
+	"context"
 	"strings"
 	"sync"
 	"time"
 
-	"zweb-server/internal/domain/channel"
-	"zweb-server/internal/domain/device"
 	"zweb-server/internal/domain/event"
 )
 
@@ -24,78 +20,38 @@ const eventTypeCacheTTL = 60 * time.Second
 
 // Service 事件入库服务。
 type Service struct {
-	devices  device.Repository
-	channels channel.Repository
-	events   event.Repository
+	events event.Repository
 
 	typeMu  sync.Mutex
 	types   map[string]*event.Type // code → 类型（全量字典缓存）
 	typesAt time.Time
 }
 
-func NewService(devices device.Repository, channels channel.Repository, events event.Repository) *Service {
-	return &Service{devices: devices, channels: channels, events: events}
+func NewService(events event.Repository) *Service {
+	return &Service{events: events}
 }
 
-// envelope 插件上报的 zws.event.v1 事件信封。
-type envelope struct {
-	Schema              string          `json:"schema"`
-	DeviceInternalCode  string          `json:"deviceInternalCode"`
-	DeviceUid           string          `json:"deviceUid"`
-	ChannelID           string          `json:"channelId"`
-	ChannelInternalCode string          `json:"channelInternalCode"`
-	EventType           string          `json:"eventType"`
-	Severity            string          `json:"severity"`
-	OccurredAt          int64           `json:"occurredAt"`
-	ReceivedAt          int64           `json:"receivedAt"`
-	Image               *envelopeImage  `json:"image"`
-	BBox                json.RawMessage `json:"bbox"`
-	Raw                 json.RawMessage `json:"raw"`
-}
-
-type envelopeImage struct {
-	Key string `json:"key"`
-	URL string `json:"url"`
-}
-
-// HandleMessage 处理一条事件消息（MQTT 回调）。
-func (s *Service) HandleMessage(topic string, payload []byte) {
-	var env envelope
-	if err := json.Unmarshal(payload, &env); err != nil {
-		log.Printf("[eventingest] 解析事件失败 topic=%s: %v", topic, err)
-		return
-	}
-	if strings.TrimSpace(env.DeviceInternalCode) == "" || strings.TrimSpace(env.EventType) == "" {
-		log.Printf("[eventingest] 丢弃非法事件（缺 deviceInternalCode/eventType） topic=%s", topic)
-		return
-	}
-	dev, err := s.devices.GetDeviceByInternalCode(env.DeviceInternalCode)
-	if err != nil {
-		log.Printf("[eventingest] 查设备失败 code=%s: %v", env.DeviceInternalCode, err)
-		return
-	}
-	if dev == nil {
-		log.Printf("[eventingest] 未知设备 code=%s，丢弃事件 topic=%s", env.DeviceInternalCode, topic)
-		return
-	}
-
-	now := time.Now().UnixMilli()
-	occurred := env.OccurredAt
+// Ingest 统一入库：字典归一时间类型与级别（未注册码归一为 other），
+// alarm_eligible 的事件同时投影一条报警；事件与报警在同一事务写入，
+// 重复事件（自然键去重，如 MQTT QoS1 重投、GB 报警重发）直接返回 duplicated=true。
+func (s *Service) Ingest(ctx context.Context, in event.IngestInput) (int64, bool, error) {
+	now := time.Now()
+	occurred := in.OccurredAt
 	if occurred == 0 {
-		occurred = now
+		occurred = now.UnixMilli()
 	}
-	received := env.ReceivedAt
+	received := in.ReceivedAt
 	if received == 0 {
-		received = now
+		received = now.UnixMilli()
 	}
 	// 类型以字典为 SSOT：未注册码统一落 other（原始码在 raw_json 里可查）；
-	// 级别取字典定义，插件上报值仅作字典缺失时的兜底。
-	eventType := strings.TrimSpace(env.EventType)
-	severity := strings.TrimSpace(env.Severity)
-	et := s.eventType(eventType)
-	if et != nil {
-		if strings.TrimSpace(et.Severity) != "" {
-			severity = et.Severity
+	// 级别取字典定义，上报值仅作字典缺失时的兜底。
+	eventType := strings.TrimSpace(in.EventType)
+	severity := strings.TrimSpace(in.Severity)
+	t := s.eventType(eventType)
+	if t != nil {
+		if strings.TrimSpace(t.Severity) != "" {
+			severity = t.Severity
 		}
 	} else {
 		eventType = event.TypeOther
@@ -104,74 +60,41 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 		severity = event.SeverityWarning
 	}
 
-	var channelID *int64
-	channelInternal := strings.TrimSpace(env.ChannelInternalCode)
-	if ch := s.resolveChannel(dev.ID, env.ChannelID, channelInternal); ch != nil {
-		channelID = &ch.ID
-		if channelInternal == "" {
-			channelInternal = ch.InternalCode
-		}
-	}
-
-	rawJSON := ""
-	if len(env.Raw) > 0 {
-		rawJSON = string(env.Raw)
-	}
-	bboxJSON := ""
-	if len(env.BBox) > 0 {
-		bboxJSON = string(env.BBox)
-	}
-
+	createTime := now.Format(timeLayout)
 	e := &event.Event{
-		DeviceID:            dev.ID,
-		ChannelID:           channelID,
+		DeviceID:            in.DeviceID,
+		ChannelID:           in.ChannelID,
 		EventType:           eventType,
 		Severity:            severity,
 		Status:              event.EventNew,
 		OccurredAt:          occurred,
 		ReceivedAt:          received,
-		DeviceInternalCode:  dev.InternalCode,
-		ChannelInternalCode: channelInternal,
-		BBoxJSON:            bboxJSON,
-		ImageURL:            eventImageValue(env.Image),
-		RawJSON:             rawJSON,
-		Source:              event.SourcePlugin,
-		CreateTime:          time.Now().Format(timeLayout),
+		DeviceInternalCode:  in.DeviceInternalCode,
+		ChannelInternalCode: in.ChannelInternalCode,
+		BBoxJSON:            in.BBoxJSON,
+		ImageURL:            in.ImageURL,
+		RawJSON:             in.RawJSON,
+		Source:              in.Source,
+		CreateTime:          createTime,
 	}
-	id, dup, err := s.events.SaveEvent(e)
-	if err != nil {
-		log.Printf("[eventingest] 写事件失败 device=%s type=%s: %v", env.DeviceInternalCode, eventType, err)
-		return
+	var alarm *event.Alarm
+	if t != nil && t.AlarmEligible {
+		alarm = &event.Alarm{
+			DeviceID:            in.DeviceID,
+			ChannelID:           in.ChannelID,
+			AlarmCode:           eventType,
+			Severity:            severity,
+			AlarmTime:           occurred,
+			DeviceInternalCode:  in.DeviceInternalCode,
+			ChannelInternalCode: in.ChannelInternalCode,
+			Longitude:           in.Longitude,
+			Latitude:            in.Latitude,
+			BBoxJSON:            in.BBoxJSON,
+			Status:              event.AlarmUnhandled,
+			CreateTime:          createTime,
+		}
 	}
-	if dup {
-		return // 同一事件重复投递（MQTT QoS1）：已入库并投影过
-	}
-	e.ID = id
-	s.projectAlarm(e, dev, channelID, channelInternal)
-}
-
-// projectAlarm 若事件类型 alarm_eligible 则投影一条报警。
-func (s *Service) projectAlarm(e *event.Event, dev *device.Device, channelID *int64, channelInternal string) {
-	t := s.eventType(e.EventType)
-	if t == nil || !t.AlarmEligible {
-		return
-	}
-	a := &event.Alarm{
-		EventRef:            e.ID,
-		DeviceID:            dev.ID,
-		ChannelID:           channelID,
-		AlarmCode:           e.EventType,
-		Severity:            e.Severity,
-		AlarmTime:           e.OccurredAt,
-		DeviceInternalCode:  dev.InternalCode,
-		ChannelInternalCode: channelInternal,
-		BBoxJSON:            e.BBoxJSON,
-		Status:              event.AlarmUnhandled,
-		CreateTime:          time.Now().Format(timeLayout),
-	}
-	if err := s.events.SaveAlarm(a); err != nil {
-		log.Printf("[eventingest] 写报警失败 event=%d: %v", e.ID, err)
-	}
+	return s.events.SaveEventWithAlarm(e, alarm)
 }
 
 // eventType 取事件类型（进程内缓存，TTL 见 eventTypeCacheTTL）；
@@ -202,31 +125,4 @@ func (s *Service) eventType(code string) *event.Type {
 	t := m[code]
 	s.typeMu.Unlock()
 	return t
-}
-
-// resolveChannel 先按通道内码，再按协议侧标识（external_key）匹配通道。
-func (s *Service) resolveChannel(deviceID int64, externalKey, internalCode string) *channel.Channel {
-	if strings.TrimSpace(internalCode) != "" {
-		if ch, err := s.channels.GetChannelByInternalCode(internalCode); err == nil && ch != nil {
-			return ch
-		}
-	}
-	if strings.TrimSpace(externalKey) != "" {
-		if ch, err := s.channels.GetChannelByExternalKey(deviceID, externalKey); err == nil && ch != nil {
-			return ch
-		}
-	}
-	return nil
-}
-
-// eventImageValue 事件图片只存对象 key（稳定值），查询时再生成访问地址；
-// 没有 key 时才兜底用上报的原样 url。
-func eventImageValue(img *envelopeImage) string {
-	if img == nil {
-		return ""
-	}
-	if k := strings.TrimSpace(img.Key); k != "" {
-		return k
-	}
-	return strings.TrimSpace(img.URL)
 }

@@ -55,7 +55,7 @@ const (
 	TypeAlarmInput     = "alarm_input"
 	// TypeOther 未识别事件的兜底码（词典种子存在，不投影报警）。
 	TypeOther = "other"
-	// TypeGenericAlarm GB 未识别报警类型的兜底码（未注册事件类型，ER §2.9 允许）。
+	// TypeGenericAlarm GB 未识别报警类型的兜底码（词典种子 'alarm'，投影报警）。
 	TypeGenericAlarm = "alarm"
 )
 
@@ -79,8 +79,7 @@ type Type struct {
 }
 
 // Event 事件信封。事件身份由平台自增 id 唯一表示（不再有外部事件号）。
-type Event struct {
-	ID                  int64  `json:"id"`
+type Event struct {	ID                  int64  `json:"id"`
 	DeviceID            int64  `json:"deviceId"`
 	ChannelID           *int64 `json:"channelId"`
 	EventType           string `json:"eventType"`
@@ -98,6 +97,29 @@ type Event struct {
 	RawJSON     string `json:"-"`
 	Source      string `json:"source"`
 	CreateTime  string `json:"createTime"`
+}
+
+// IngestInput 协议层归一后的统一事件入库输入（GB28181 / ONVIF / 插件 MQTT 共用）。
+// 归一（类型字典、严重级别、是否投影报警）由 eventingest.Service 统一完成；
+// 事件身份由平台自增 id 生成，去重按自然键 uk_event_dedup。
+type IngestInput struct {
+	DeviceID            int64
+	ChannelID           *int64
+	DeviceInternalCode  string
+	ChannelInternalCode string
+	// EventType 协议/插件上报的事件类型码（以 zws_event_type 字典为 SSOT，未注册归一为 other）。
+	EventType string
+	// Severity 上报级别：字典有值以字典为准，字典缺失时才作为兜底（空→warning）。
+	Severity   string
+	OccurredAt int64 // 发生时间（unix ms）；0=当前时间
+	ReceivedAt int64 // 接收时间（unix ms）；0=当前时间
+	ImageURL   string
+	BBoxJSON   string
+	RawJSON    string
+	Source     string
+	// 报警附加信息（仅报警来源提供；是否投影为报警仍由事件类型字典 alarm_eligible 决定）。
+	Longitude *float64
+	Latitude  *float64
 }
 
 // Alarm 报警投影。
@@ -168,8 +190,9 @@ type PurgeFilter struct {
 
 // Repository 事件/报警/订阅仓储。
 type Repository interface {
-	SaveEvent(e *Event) (id int64, duplicated bool, err error)
-	SaveAlarm(a *Alarm) error
+	// SaveEventWithAlarm 同一事务写入事件与（可选的）报警投影：事件自然键命中重复时
+	// 返回 duplicated=true 且不写报警；报警 EventRef 自动回填为事件 id。
+	SaveEventWithAlarm(e *Event, alarm *Alarm) (id int64, duplicated bool, err error)
 	GetEventType(code string) (*Type, error)
 	ListEventTypes() ([]*Type, error)
 

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"zweb-server/internal/application/eventingest"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	"zweb-server/internal/domain/event"
@@ -185,6 +186,7 @@ type Service struct {
 	devices  device.Repository
 	channels channel.Repository
 	events   event.Repository
+	ingest   *eventingest.Service
 	factory  Factory
 	now      func() time.Time
 	logf     func(format string, args ...any)
@@ -200,7 +202,7 @@ type worker struct {
 
 func NewService(devices device.Repository, channels channel.Repository, events event.Repository, factory Factory) *Service {
 	return &Service{
-		devices: devices, channels: channels, events: events, factory: factory,
+		devices: devices, channels: channels, events: events, ingest: eventingest.NewService(events), factory: factory,
 		now: time.Now, logf: func(string, ...any) {}, workers: make(map[int64]*worker),
 	}
 }
@@ -1132,30 +1134,15 @@ func (s *Service) handleNotifications(deviceID int64, d *device.Device, msgs []N
 			"topic": m.Topic, "source": m.Source, "data": m.Data,
 			"time": occurred.Format(timeLayout),
 		})
-		e := &event.Event{
-			DeviceID: d.ID, ChannelID: chID, EventType: etype,
-			Severity: severityOf(etype), Status: event.EventNew,
-			OccurredAt: occurred.UnixMilli(), ReceivedAt: now.UnixMilli(),
+		in := event.IngestInput{
+			DeviceID: d.ID, ChannelID: chID,
 			DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
-			RawJSON: string(raw), Source: event.SourceONVIF, CreateTime: now.Format(timeLayout),
+			EventType: etype, OccurredAt: occurred.UnixMilli(), ReceivedAt: now.UnixMilli(),
+			RawJSON: string(raw), Source: event.SourceONVIF,
 		}
-		id, dup, err := s.events.SaveEvent(e)
-		if err != nil {
+		if _, _, err := s.ingest.Ingest(context.Background(), in); err != nil {
 			s.logf("ONVIF 事件落库失败(设备 %d): %v", d.ID, err)
-			continue
 		}
-		if dup {
-			continue // 同一事件重复投递：已入库并投影过
-		}
-		if !alarmEligible(etype) {
-			continue
-		}
-		_ = s.events.SaveAlarm(&event.Alarm{
-			EventRef: id, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype,
-			Severity: e.Severity, AlarmTime: e.OccurredAt,
-			DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
-			Status: event.AlarmUnhandled, CreateTime: now.Format(timeLayout),
-		})
 	}
 }
 
@@ -1212,25 +1199,6 @@ func isActiveState(data map[string]string) bool {
 		default:
 			return false
 		}
-	}
-	return false
-}
-
-func severityOf(etype string) string {
-	switch etype {
-	case event.TypeMotion, event.TypeAudioAbnormal:
-		return event.SeverityWarning
-	case event.TypeVideoLoss, event.TypeTamper, event.TypeLineCrossing, event.TypeIntrusion, event.TypeLoitering:
-		return event.SeverityMajor
-	}
-	return event.SeverityWarning
-}
-
-func alarmEligible(etype string) bool {
-	switch etype {
-	case event.TypeMotion, event.TypeLineCrossing, event.TypeIntrusion, event.TypeLoitering,
-		event.TypeVideoLoss, event.TypeTamper, event.TypeAudioAbnormal:
-		return true
 	}
 	return false
 }

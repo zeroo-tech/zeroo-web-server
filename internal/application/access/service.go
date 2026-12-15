@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"zweb-server/internal/application/eventingest"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	"zweb-server/internal/domain/event"
@@ -81,6 +82,7 @@ type Service struct {
 	devices   device.Repository
 	channels  channel.Repository
 	events    event.Repository
+	ingest    *eventingest.Service
 	sip       Sender
 	onvif     ONVIF
 	plugin    PluginSyncer
@@ -90,7 +92,8 @@ type Service struct {
 }
 
 func NewService(devices device.Repository, channels channel.Repository, events event.Repository, sip Sender, onvifConn ONVIF) *Service {
-	return &Service{devices: devices, channels: channels, events: events, sip: sip, onvif: onvifConn, now: time.Now}
+	return &Service{devices: devices, channels: channels, events: events, ingest: eventingest.NewService(events),
+		sip: sip, onvif: onvifConn, now: time.Now}
 }
 
 // SetCatalogAutomount 注入目录自动挂载能力（可空）。
@@ -275,49 +278,32 @@ func (s *Service) OnAlarm(ev gbsip.AlarmEvent) error {
 	if err != nil || d == nil {
 		return err
 	}
-	var ch *channel.Channel
 	var chID *int64
+	chCode := ""
 	if ev.ChannelID != "" {
 		if c, err := s.channels.GetChannelByExternalKey(d.ID, ev.ChannelID); err == nil && c != nil {
-			ch = c
 			chID = &c.ID
+			chCode = c.InternalCode
 		}
 	}
 	now := s.now()
-	occurred := parseGBTime(ev.AlarmTime, now.UnixMilli())
-	etype := mapAlarmType(ev.AlarmType)
-	severity := mapPriority(ev.Priority)
-	chCode := ""
-	if ch != nil {
-		chCode = ch.InternalCode
-	}
-	e := &event.Event{
-		DeviceID: d.ID, ChannelID: chID, EventType: etype, Severity: severity,
-		Status: event.EventNew, OccurredAt: occurred, ReceivedAt: now.UnixMilli(),
+	in := event.IngestInput{
+		DeviceID: d.ID, ChannelID: chID,
 		DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
-		Source: event.SourceGB28181, CreateTime: now.Format(timeLayout),
-	}
-	id, dup, err := s.events.SaveEvent(e)
-	if err != nil {
-		return err
-	}
-	if dup {
-		return nil // 同一报警重发：已入库并投影过
-	}
-	alarm := &event.Alarm{
-		EventRef: id, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype, Severity: severity,
-		AlarmTime: occurred, DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
-		Status: event.AlarmUnhandled, CreateTime: now.Format(timeLayout),
+		EventType: mapAlarmType(ev.AlarmType), Severity: mapPriority(ev.Priority),
+		OccurredAt: parseGBTime(ev.AlarmTime, now.UnixMilli()), ReceivedAt: now.UnixMilli(),
+		Source: event.SourceGB28181,
 	}
 	if ev.Longitude != 0 {
 		lon := ev.Longitude
-		alarm.Longitude = &lon
+		in.Longitude = &lon
 	}
 	if ev.Latitude != 0 {
 		lat := ev.Latitude
-		alarm.Latitude = &lat
+		in.Latitude = &lat
 	}
-	return s.events.SaveAlarm(alarm)
+	_, _, err = s.ingest.Ingest(context.Background(), in)
+	return err
 }
 
 func (s *Service) OnMobilePosition(deviceID, channelID string, pos gbsip.MobilePosition) error {

@@ -25,10 +25,8 @@ func strPtrOrNil(s string) *string {
 	return &s
 }
 
-// SaveEvent 写入事件：返回落库 id 与是否重复（幂等命中自然键唯一键 uk_event_dedup：
-// source + 设备内码 + 通道内码 + 类型 + 发生时间；MQTT QoS1 重复投递、GB 报警重发都会被挡住）。
-func (r *EventRepository) SaveEvent(e *event.Event) (int64, bool, error) {
-	m := &model.Event{
+func eventModel(e *event.Event) *model.Event {
+	return &model.Event{
 		DeviceID:            e.DeviceID,
 		ChannelID:           e.ChannelID,
 		EventType:           e.EventType,
@@ -44,18 +42,10 @@ func (r *EventRepository) SaveEvent(e *event.Event) (int64, bool, error) {
 		Source:              e.Source,
 		CreateTime:          e.CreateTime,
 	}
-	res := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(m)
-	if res.Error != nil {
-		return 0, false, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return 0, true, nil
-	}
-	return m.ID, false, nil
 }
 
-func (r *EventRepository) SaveAlarm(a *event.Alarm) error {
-	m := &model.Alarm{
+func alarmModel(a *event.Alarm) *model.Alarm {
+	return &model.Alarm{
 		EventRef:            a.EventRef,
 		DeviceID:            a.DeviceID,
 		ChannelID:           a.ChannelID,
@@ -70,7 +60,36 @@ func (r *EventRepository) SaveAlarm(a *event.Alarm) error {
 		Status:              a.Status,
 		CreateTime:          a.CreateTime,
 	}
-	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_ref"}}, DoNothing: true}).Create(m).Error
+}
+
+// SaveEventWithAlarm 同一事务写入事件与报警：事件命中自然键唯一键 uk_event_dedup
+// （source + 设备内码 + 通道内码 + 类型 + 发生时间；MQTT QoS1 重投、GB 报警重发都会被挡住）
+// 时视为重复，不写报警；否则报警 EventRef 回填事件 id 后同事务写入，任一失败整体回滚。
+func (r *EventRepository) SaveEventWithAlarm(e *event.Event, alarm *event.Alarm) (int64, bool, error) {
+	var id int64
+	var dup bool
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		m := eventModel(e)
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(m)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			dup = true
+			return nil
+		}
+		id = m.ID
+		if alarm == nil {
+			return nil
+		}
+		alarm.EventRef = id
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_ref"}}, DoNothing: true}).
+			Create(alarmModel(alarm)).Error
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return id, dup, nil
 }
 
 func (r *EventRepository) GetEventType(code string) (*event.Type, error) {
