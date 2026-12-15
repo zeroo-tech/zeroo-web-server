@@ -21,6 +21,8 @@ type Service struct {
 
 	// imageURL 把库里的图片 key 转成可访问地址（读路径现生成）；未注入时原样返回。
 	imageURL func(key string) string
+	// removeImages 删除对象存储中的事件图片（尽力而为）；未注入时不处理。
+	removeImages func(keys []string)
 }
 
 func NewService(repo event.Repository) *Service {
@@ -30,6 +32,11 @@ func NewService(repo event.Repository) *Service {
 // SetImageURLResolver 注入事件图片地址转换（公网直链或短时预签名，每次查询现生成，不落库）。
 func (s *Service) SetImageURLResolver(fn func(key string) string) {
 	s.imageURL = fn
+}
+
+// SetImageCleaner 注入事件图片清理（删事件/删设备时同步删除对象存储文件，尽力而为）。
+func (s *Service) SetImageCleaner(fn func(keys []string)) {
+	s.removeImages = fn
 }
 
 // resolveImage 图片字段统一转换：空值、已是 http(s) 地址（历史数据/外部上报）原样返回；
@@ -130,12 +137,26 @@ func (s *Service) GetEventByEventID(ctx context.Context, eventID string) (*event
 	return e, err
 }
 
-// PurgeEvents 删除事件记录（全量或时间范围），返回删除条数。
+// PurgeEvents 删除事件记录（全量或时间范围），返回删除条数；关联图片同步清理（尽力而为）。
 func (s *Service) PurgeEvents(ctx context.Context, f event.PurgeFilter) (int64, error) {
 	if !f.All && (f.StartMs <= 0 || f.EndMs <= 0 || f.EndMs <= f.StartMs) {
 		return 0, errors.New("时间范围无效")
 	}
-	return s.repo.DeleteEvents(f)
+	// 行删掉后图片 key 就查不到了：删之前先收集，删除成功后清理对象存储。
+	var keys []string
+	if s.removeImages != nil {
+		if ks, err := s.repo.ListEventImageKeys(f); err == nil {
+			keys = ks
+		}
+	}
+	n, err := s.repo.DeleteEvents(f)
+	if err != nil {
+		return n, err
+	}
+	if s.removeImages != nil && len(keys) > 0 {
+		s.removeImages(keys)
+	}
+	return n, nil
 }
 
 // PurgeAlarms 删除报警记录（全量或时间范围），返回删除条数。

@@ -38,10 +38,21 @@ type Service struct {
 	allocator   GBAllocator
 	provisioner port.DeviceProvisioner
 	now         func() time.Time
+
+	// 删设备前收集/删成功后清理该设备事件图片（由装配层注入；未注入时不处理）。
+	collectImages func(ctx context.Context, deviceID int64) []string
+	removeImages  func(keys []string)
 }
 
 func NewService(repo device.Repository) *Service {
 	return &Service{repo: repo, now: time.Now}
+}
+
+// SetImageCleanup 注入设备事件图片清理钩子：collect 在删设备前收集待删图片 key
+// （设备删除后事件随外键级联，须先收集）；remove 在删除成功后尽力删除对象存储文件。
+func (s *Service) SetImageCleanup(collect func(ctx context.Context, deviceID int64) []string, remove func(keys []string)) {
+	s.collectImages = collect
+	s.removeImages = remove
 }
 
 // SetGBAllocator 注入国标码分配能力（可空：未注入则不给无码设备自动编码）。
@@ -325,7 +336,18 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if s.provisioner != nil {
 		_ = s.provisioner.ReleasePluginDevice(ctx, id)
 	}
-	return s.repo.DeleteDevice(id)
+	// 事件随设备外键级联删除，图片 key 须在删之前收集。
+	var imageKeys []string
+	if s.collectImages != nil {
+		imageKeys = s.collectImages(ctx, id)
+	}
+	if err := s.repo.DeleteDevice(id); err != nil {
+		return err
+	}
+	if s.removeImages != nil && len(imageKeys) > 0 {
+		s.removeImages(imageKeys)
+	}
+	return nil
 }
 
 func (s *Service) genInternalCode() (string, error) {

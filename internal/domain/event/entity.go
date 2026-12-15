@@ -191,4 +191,8 @@ type Repository interface {
 	// DeleteEvents 按条件删除事件；关联报警随外键级联删除。
 	DeleteEvents(f PurgeFilter) (int64, error)
 	DeleteAlarms(f PurgeFilter) (int64, error)
+	// ListEventImageKeys 取满足删除条件的事件图片 key（只取对象 key，跳过 http(s) 完整地址）。
+	ListEventImageKeys(f PurgeFilter) ([]string, error)
+	// ListEventImageKeysByDevice 取某设备全部事件的图片 key（删设备前收集，供清理对象存储）。
+	ListEventImageKeysByDevice(deviceID int64) ([]string, error)
 }

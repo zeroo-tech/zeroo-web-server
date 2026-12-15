@@ -94,6 +94,15 @@ func (s *Store) AccessURL(ctx context.Context, key string, ttl time.Duration) st
 	return u
 }
 
+// RemoveObject 删除对象（尽力而为：对象不存在不视为错误）。未启用/空 key 直接返回。
+func (s *Store) RemoveObject(ctx context.Context, key string) error {
+	key = strings.TrimLeft(strings.TrimSpace(key), "/")
+	if s == nil || !s.enabled || key == "" {
+		return nil
+	}
+	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+}
+
 // normalizeEndpoint 补全 scheme；MinIO 需要 host:port 或 scheme://host:port。
 func normalizeEndpoint(endpoint string, useSSL bool) string {
 	e := strings.TrimSpace(endpoint)

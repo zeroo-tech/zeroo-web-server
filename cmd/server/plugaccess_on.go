@@ -125,6 +125,17 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 		eventSvc.SetImageURLResolver(func(key string) string {
 			return store.AccessURL(context.Background(), key, eventImageResolverTTL)
 		})
+		// 删事件/删设备时同步清理图片（尽力而为：失败只记日志，不阻断业务）。
+		removeImages := func(keys []string) { removeEventImages(store, keys) }
+		eventSvc.SetImageCleaner(removeImages)
+		deviceSvc.SetImageCleanup(func(_ context.Context, deviceID int64) []string {
+			keys, err := eventRepo.ListEventImageKeysByDevice(deviceID)
+			if err != nil {
+				log.Printf("设备事件图片清理：收集失败 device=%d: %v", deviceID, err)
+				return nil
+			}
+			return keys
+		}, removeImages)
 	}
 
 	// 插件通道预览：经插件取流（RTP/PS 推 ZMS 或 RTSP URL 回退）。
@@ -172,6 +183,17 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 
 // eventImageResolverTTL 事件图片读路径单次链接有效期：够看完即可，每次查询重新生成。
 const eventImageResolverTTL = 2 * time.Hour
+
+// removeEventImages 逐个删除对象存储中的事件图片（尽力而为：失败仅记日志）。
+func removeEventImages(store *objectstore.Store, keys []string) {
+	for _, k := range keys {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := store.RemoveObject(ctx, k); err != nil {
+			log.Printf("删除事件图片失败 key=%s: %v", k, err)
+		}
+		cancel()
+	}
+}
 
 // initObjectStore 读取对象存储配置并构建客户端（未启用/初始化失败返回 nil）。
 func initObjectStore(infraRepo infra.Repository) *objectstore.Store {

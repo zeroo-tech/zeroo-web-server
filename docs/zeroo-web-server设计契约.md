@@ -165,6 +165,7 @@
 - `source VARCHAR(16)`（gb28181/onvif，来源协议）
 - `create_time VARCHAR(50)`
 - 索引：`(device_id,occurred_at)`、`(channel_id,occurred_at)`、`(event_type,occurred_at)`；UK `event_id`。
+- 删除联动：清空事件（`/events/purge`）或删设备（事件随外键级联）时，**同步删除对象存储中的事件图片**（先收集 key、库删成功后尽力删除，失败只记日志）。只清报警（`/alarms/purge`）不动事件，也不删图片。
 
 **`zws_alarm` 报警（处置投影，与事件 1:1，仅 alarm_eligible 事件生成）**
 

@@ -311,6 +311,32 @@ func (r *EventRepository) DeleteAlarms(f event.PurgeFilter) (int64, error) {
 	})
 }
 
+// ListEventImageKeys 取满足删除条件的事件图片 key（只取对象 key，跳过 http(s) 完整地址）。
+func (r *EventRepository) ListEventImageKeys(f event.PurgeFilter) ([]string, error) {
+	q := r.db.Model(&model.Event{}).
+		Where("image_url IS NOT NULL AND image_url <> '' AND image_url NOT LIKE 'http%'")
+	if !f.All {
+		q = q.Where("occurred_at >= ? AND occurred_at <= ?", f.StartMs, f.EndMs)
+	}
+	var keys []string
+	if err := q.Pluck("image_url", &keys).Error; err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+// ListEventImageKeysByDevice 取某设备全部事件的图片 key（删设备前收集，供清理对象存储）。
+func (r *EventRepository) ListEventImageKeysByDevice(deviceID int64) ([]string, error) {
+	var keys []string
+	err := r.db.Model(&model.Event{}).
+		Where("device_id = ? AND image_url IS NOT NULL AND image_url <> '' AND image_url NOT LIKE 'http%'", deviceID).
+		Pluck("image_url", &keys).Error
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
 // purge 按条件下的主键分批删除，返回总删除行数。
 func (r *EventRepository) purge(m any, scope func(*gorm.DB) *gorm.DB) (int64, error) {
 	var total int64
