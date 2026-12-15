@@ -156,7 +156,7 @@
 **`zws_event` 事件（统一信封）**
 
 - `id` PK AI；`event_id VARCHAR(64)` UK（外部事件号，幂等去重）
-- `device_id` FK→device（级联删）；`channel_id` FK→channel（可空，级联删）
+- `device_id` FK→device（级联删）；`channel_id` FK→channel（可空，**ON DELETE SET NULL**：通道重同步被删时保留历史事件/报警，靠冗余 `channel_internal_code` 展示）
 - `event_type VARCHAR(64)`（指向 event_type.code，可为未注册值）
 - `severity VARCHAR(16)`、`status VARCHAR(16)`（new/handled/ignored）
 - `occurred_at BIGINT`、`received_at BIGINT`（ms）

@@ -376,7 +376,7 @@ CREATE TABLE `zws_event`
     KEY `idx_event_channel_time` (`channel_id`, `occurred_at`),
     KEY `idx_event_type_time` (`event_type`, `occurred_at`),
     CONSTRAINT `fk_event_device` FOREIGN KEY (`device_id`) REFERENCES `zws_device` (`id`) ON DELETE CASCADE,
-    CONSTRAINT `fk_event_channel` FOREIGN KEY (`channel_id`) REFERENCES `zws_channel` (`id`) ON DELETE CASCADE
+    CONSTRAINT `fk_event_channel` FOREIGN KEY (`channel_id`) REFERENCES `zws_channel` (`id`) ON DELETE SET NULL
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='事件（统一信封）';
 

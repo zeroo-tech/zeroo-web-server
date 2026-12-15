@@ -20,11 +20,11 @@
 - **改法（拍板结论）**：`instance_id` / `plugin_instance_id` 统一 `VARCHAR(32)`，代码侧超长截断（`plugin.ClipInstanceID`）；绑定唯一键 `(protocol, external_id)` **保持不变**——deviceUID = `ip:port` 是设备唯一值，跨实例同 `ip:port` 视为同一设备，撞车即拒绝。
 - **落地**：`sql/init_zws_mysql.sql` 两列改 32；`domain/plugin` 增 `ClipInstanceID`；`agent/service.go` 拼 instance_id 时截断；`pluginaccess/service.go` 写绑定/回填时截断；GORM 模型与契约 §2.2/§2.12 同步。
 
-### 3. 通道重同步级联删除历史事件/报警 —— 待办
-- **场景**：GB 设备重报目录时少了某一路通道（如通道被临时拔掉）。
-- **现在**：同步会删除“不在本次上报里的通道”；`zws_event.channel_id`、`zws_alarm.channel_id` 外键是 `ON DELETE CASCADE`。
-- **会坏**：删通道时把该通道全部历史事件和报警一起级联删掉。
-- **改法**：事件/报警的 `channel_id` 外键改 `ON DELETE SET NULL`（展示用冗余 `channel_internal_code` 仍在）。
+### 3. 通道重同步级联删除历史事件/报警 —— 已修
+- **场景**：GB 目录同步 / ONVIF 码流同步 / 插件同步通道时，NVR 等设备某次上报的通道列表暂缺一路（临时通道不全），平台按“不在本次列表里的通道”执行 `DeleteChannelsNotIn`。
+- **现在**：`zws_event.channel_id` 外键是 `ON DELETE CASCADE`；`zws_alarm` 经 `fk_alarm_event → zws_event` 级联。
+- **会坏**：删通道一行，该通道所有历史事件和报警一起被级联删掉。
+- **改法（拍板结论）**：`fk_event_channel` 改 `ON DELETE SET NULL`，保留历史事件/报警（展示靠冗余 `channel_internal_code`）。`fk_event_device` 维持 `ON DELETE CASCADE`（删设备同步删事件是原设计，设备不在了留事件无意义）。`zws_event_source.channel_id` 级联删保持不变。
 
 ### 4. 事件图片 24 小时后全部失效 —— 待办
 - **场景**：隔几天回看报警列表里的抓拍图。
