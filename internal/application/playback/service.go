@@ -10,7 +10,6 @@ package playback
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,9 +24,8 @@ import (
 )
 
 const (
-	liveApp          = "live"
-	defaultTimeout   = 30 * time.Second // 设备侧录像检索超时
-	fallbackRTSPPort = 554
+	liveApp        = "live"
+	defaultTimeout = 30 * time.Second // 设备侧录像检索超时
 )
 
 var (
@@ -231,16 +229,7 @@ func playbackStream(dev *device.Device, ch *channel.Channel) string {
 	return d + "_" + c + "_playback"
 }
 
-// playURLs 由媒体节点拼播放地址。
+// playURLs 设备侧回放地址由 playurl 统一生成（ZMS：rtsp/flv/hls，签名同直播）。
 func playURLs(node domainmedia.MediaServer, app, stream string) map[string]string {
-	rtspPort := node.RTSPPort
-	if rtspPort <= 0 {
-		rtspPort = fallbackRTSPPort
-	}
-	httpBase := "http://" + node.IP + ":" + strconv.Itoa(node.HTTPPort)
-	return map[string]string{
-		"rtsp": playurl.Append("rtsp://"+node.IP+":"+strconv.Itoa(rtspPort)+"/"+app+"/"+stream, app, stream),
-		"flv":  playurl.Append(httpBase+"/"+app+"/"+stream+".flv", app, stream),
-		"hls":  playurl.Append(httpBase+"/"+app+"/"+stream+".m3u8", app, stream),
-	}
+	return playurl.StreamPlaybackURLs(playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort}, app, stream)
 }

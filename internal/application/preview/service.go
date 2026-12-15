@@ -1066,14 +1066,7 @@ func liveStreamRole(dev *device.Device, ch *channel.Channel, role string) string
 	return base + "_" + role
 }
 
+// playURLs 直播地址由 playurl 统一生成（ZMS：flv/ws/hls/rtsp/whep）。
 func playURLs(node domainmedia.MediaServer, app, stream string) map[string]string {
-	httpBase := fmt.Sprintf("http://%s:%d", node.IP, node.HTTPPort)
-	rtspBase := fmt.Sprintf("rtsp://%s:%d", node.IP, node.RTSPPort)
-	return map[string]string{
-		"flv":  playurl.Append(fmt.Sprintf("%s/%s/%s.flv", httpBase, app, stream), app, stream),
-		"ws":   playurl.Append(fmt.Sprintf("ws://%s:%d/%s/%s.flv", node.IP, node.HTTPPort, app, stream), app, stream),
-		"hls":  playurl.Append(fmt.Sprintf("%s/%s/%s.m3u8", httpBase, app, stream), app, stream),
-		"rtsp": playurl.Append(fmt.Sprintf("%s/%s/%s", rtspBase, app, stream), app, stream),
-		"whep": playurl.Append(fmt.Sprintf("%s/index/api/whep?app=%s&stream=%s", httpBase, app, stream), app, stream),
-	}
+	return playurl.LiveURLs(playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort}, app, stream)
 }

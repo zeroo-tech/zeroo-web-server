@@ -883,10 +883,10 @@ func (s *Service) listCloud(ctx context.Context, ch *channel.Channel, dev *devic
 	}
 	playBase := ""
 	if node, e := s.pickStorageNode(); e == nil {
-		// 注意：此基址供前端自行拼 `_<slot>.flv?start=&end=`，当前 Web 端未接线播放。
-		// 启用播放防盗链（media.url_sign_enable）后，该路径须改为按 slot 返回完整签名 URL，
-		// 否则直链无 token 会被 ZMS 拒绝。见《仓库映射与发布规则.md》§5.5 决策 a。
-		playBase = fmt.Sprintf("http://%s:%d/playback/%s", node.IP, node.HTTPPort, key)
+		// 基址供前端自行拼 `_<slot>.flv?start=&end=`（当前 Web 端未接线播放）。
+		// 云端回放由 ZCS 直接出流，ZCS 无验签实现，故不带 token/exp（见 playurl 包注释）。
+		playBase = playurl.CloudPlayBase(
+			playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort}, key)
 	}
 	return &CloudRecordResult{ChannelID: ch.ID, ChannelKey: key, PlayBase: playBase, Segments: segs}, nil
 }
@@ -1100,14 +1100,10 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 		_ = s.store.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, old.app, old.stream)
 	}
 	// 回放只走 RTSP（仅 CS 桌面客户端使用）；web 回放经 FlvURL（HTTP-FLV，管理端事件回放用）。
-	rtspPort := node.RTSPPort
-	if rtspPort <= 0 {
-		rtspPort = 8554
-	}
-	url := playurl.Append(fmt.Sprintf("rtsp://%s:%d/%s/%s?start=%d", node.IP, rtspPort, app, stream, offset), app, stream)
-	// ZCS 的 FLV 路由按秒指定起播/结束偏移（相对该片段对象）。
-	flv := playurl.Append(fmt.Sprintf("http://%s:%d/%s/%s.flv?start=%d&end=%d",
-		node.IP, node.HTTPPort, app, stream, offset/1000, (offset+remain)/1000), app, stream)
+	// 地址由 playurl 统一生成：RTSP start 用毫秒、FLV start/end 用秒（ZCS 约定）。
+	url, flv := playurl.CloudPlaybackURLs(
+		playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort},
+		app, stream, offset, remain)
 	return &PlaybackResult{URL: url, StartMs: rec.StartMs + offset, DurationMs: remain, FlvURL: flv}, nil
 }
 

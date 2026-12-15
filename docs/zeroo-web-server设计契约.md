@@ -764,6 +764,7 @@ erDiagram
 - **媒体**：外部 ZMS，经 `/index/api/*` 对接（批次 5 引入 mediakit 客户端 + `zws_media_server` 节点表）。
 - **录制/存储**：统一由 **ZCS（zstorage）** 承担（MPEG-PS 落盘 `.zslot` + RTSP 回放，`/index/api/zstorage/*`）。**不做 ZMS 的 MP4 录制**；ZMS 仅负责实时预览转封装。平台录制契约为 **PS**：`record/start` 固定 `format=1`；录制片段封口经 ZCS `on_record_object` hook 登记 `zws_cloud_record`（`format=1`，槽位号从 `locator="slot:<id>"` 解析），看护器周期用 `record/query` 对账补录（兜底 webhook 丢失）。
 - **预览取流生命周期（稳流，防“转圈/黑屏”）**：会话按**引用计数**管理（网页观看者 + 录制），预览关闭/录制停止只释放各自引用，**互不掐流**；观看者每 20s 心跳 `POST /channels/:id/live/heartbeat`，45s 无心跳自动释放（覆盖关页面/崩溃）。**取流看护器**每 5s 巡检 ZMS `media/list` 的码率与 `gopCount` 增长，判定“断流 / 长时间无 I 帧”，异常自动重建（GB：清理同名残留→重开 RTP→重新 INVITE；ONVIF：重拉代理），流名与播放地址保持不变，前端自愈；重建按指数退避（5s→60s），设备离线时暂停重试；媒体节点切换时心跳响应回带新地址，前端自动切播。
+- **播放地址统一出口**：直播 / 设备侧回放 / 云端回放的 URL 只在 `application/playurl` 拼装（`LiveURLs` / `StreamPlaybackURLs` / `CloudPlaybackURLs` / `CloudPlayBase`），模板不再散落在 preview/playback/record；RTSP 端口缺省 `8554`。**签名范围**：ZMS 出流的直播与设备侧回放按 `media.url_sign_enable` 追加 `token/exp`；**ZCS 云端回放不签名**（ZCS 源码无验签实现），地址不追加 token/exp，靠网络边界保护。**时间单位**：平台 API 一律毫秒；URL 参数按协议约定——RTSP `start=` 毫秒（ZCS），FLV `start=/end=` 秒（ZMS/ZCS FLV 路由）。
 - **能力两层**：协议静态矩阵 `zws_protocol_operation`（种子=play/event/ptz/preset/record/playback，三协议）+ 通道三态 `zws_capability`。能力唯一推演入口为 `channel.DeriveCapabilities`，GB/ONVIF/插件同步各自写入；客户端目录与管理端只读该表。云台/预置位仅客户端播放器用。
 - **事件与报警（D 切片）**：表结构契约见 §1 数据模型 §2.6，批次 3/4 落地时同步 DDL/GORM。订阅交互见 §5 页面业务矩阵「设备订阅开关」。
 - **SSOT**：改表同步本文 §1 数据模型 → `sql/init_zws_mysql.sql` → GORM 模型。
