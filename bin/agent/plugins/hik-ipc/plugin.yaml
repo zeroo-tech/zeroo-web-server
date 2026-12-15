@@ -1,9 +1,9 @@
-# 示例插件清单（规范 v1，详见 docs/PLUGIN_PLATFORM.md）
+# 示例插件清单（规范 v1，agent 按 plugin_dir/<id>/plugin.yaml 发现并托管）。
 spec: 1
 id: hik-ipc
 name: 海康 IPC
 vendor: hikvision
-version: 0.4.0
+version: 0.5.0
 protocols: [hik.private.v5]
 rpc: v1
 executable:
@@ -12,11 +12,12 @@ executable:
 listen: 127.0.0.1:19091
 health: /health
 # 只声明已实现的接口，避免平台点亮一个点下去不响应的按钮。
-# playback 走海康按时间回放的 RTSP 地址，由 ZMS 拉流；
-# 暂停/倍速/拖放没有控制通道，/v1/playback/control 会明确回 UNSUPPORTED。
+# playback 优先走 SDK 私有协议按时间回放，PS 打成 RTP/PS 推给 ZMS（支持暂停/倍速/定位）；
+# 平台未分配收流口时回退为海康回放 RTSP 地址由 ZMS 拉流。
 capabilities: [login, channels, live, ptz, snapshot, event_subscription, playback, record_query]
 stream_transports: [rtp_push, rtsp_url]
-event_types: [motion, line_crossing, intrusion, video_loss, tamper]
+event_types: [motion, line_crossing, intrusion, region_entrance, region_exiting, loitering, video_loss, tamper, audio_abnormal, face, scene_change, defocus, plate, alarm_input, other]
 config_schema: schema.json
 env:
   LD_LIBRARY_PATH: ${PLUGIN_DIR}/lib
+  HIK_SDK_LIB_PATH: ${PLUGIN_DIR}/lib
