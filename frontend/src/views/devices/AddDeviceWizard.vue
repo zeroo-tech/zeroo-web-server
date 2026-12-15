@@ -67,7 +67,7 @@
       />
       <el-form :model="gb" label-width="100px" size="small">
         <el-form-item label="国标编号" required>
-          <el-input v-model="gb.deviceId" maxlength="20" placeholder="20 位 GB28181 编码" />
+          <gb-code-builder v-model="gb.deviceId" scene="device" :platform-code="platformCode" />
         </el-form-item>
         <el-form-item label="注册密码">
           <el-input v-model="gb.password" type="password" show-password placeholder="可空则用平台默认" />
@@ -142,10 +142,13 @@
 <script>
 import { createDevice } from '@/api/device'
 import { listPlugins } from '@/api/agent'
+import { getGBConfig } from '@/api/gbConfig'
 import { getDictItems } from '@/utils/dict'
+import GbCodeBuilder from '@/components/GbCodeBuilder.vue'
 
 export default {
   name: 'AddDeviceWizard',
+  components: { GbCodeBuilder },
   props: {
     visible: { type: Boolean, default: false }
   },
@@ -160,6 +163,7 @@ export default {
       pluginForm: { pluginId: '', ip: '', port: 8000, username: 'admin', password: '' },
       plugins: [],
       pluginsLoading: false,
+      platformCode: '',
       dicts: { manufacturer: [], device_type: [] }
     }
   },
@@ -183,6 +187,7 @@ export default {
   mounted() {
     getDictItems('manufacturer').then((items) => { this.dicts.manufacturer = items })
     getDictItems('device_type').then((items) => { this.dicts.device_type = items })
+    getGBConfig().then((c) => { this.platformCode = (c && c.deviceId) || '' }).catch(() => {})
     this.loadPlugins()
   },
   watch: {
@@ -219,9 +224,16 @@ export default {
       this.step = 2
     },
     submit() {
-      if (this.protocol === 'gb28181' && !(this.gb.deviceId || '').trim()) {
-        this.$message.warning('请填写国标编号')
-        return
+      if (this.protocol === 'gb28181') {
+        const id = (this.gb.deviceId || '').trim()
+        if (!id) {
+          this.$message.warning('请填写国标编号')
+          return
+        }
+        if (!/^\d{20}$/.test(id)) {
+          this.$message.warning('国标编号必须为 20 位数字')
+          return
+        }
       }
       if (this.protocol === 'onvif' && !(this.onvif.ip || '').trim()) {
         this.$message.warning('请填写设备 IP')

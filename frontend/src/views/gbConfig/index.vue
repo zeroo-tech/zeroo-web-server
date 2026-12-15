@@ -20,7 +20,7 @@
           <el-input v-model="form.domain" placeholder="如 3402000000" />
         </el-form-item>
         <el-form-item label="平台国标编号" required>
-          <el-input v-model="form.deviceId" maxlength="20" placeholder="20 位平台编号，如 34020000002000000001" />
+          <gb-code-builder v-model="form.deviceId" scene="platform" />
         </el-form-item>
         <el-form-item label="注册密码">
           <el-input v-model="form.password" type="password" show-password placeholder="留空则不修改" />
@@ -47,6 +47,10 @@
           <el-switch v-model="form.autoMountCatalog" />
           <span class="field-hint">设备上报目录时，按通道上报的区划码自动补齐区划树并挂载（即时生效，保存后无需重启）</span>
         </el-form-item>
+        <el-form-item label="目录带区划">
+          <el-switch v-model="form.catalogWithRegion" />
+          <span class="field-hint">默认关：区划只作挂载组织，不作为国标目录节点；开启后区划按 216 虚拟组织码派生进目录（中心=区划码补 8 位、行业/网络取平台、序号 000000）</span>
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="saving" @click="save">保存</el-button>
           <el-button @click="load">重置</el-button>
@@ -58,16 +62,19 @@
 
 <script>
 import { getGBConfig, saveGBConfig } from '@/api/gbConfig'
+import GbCodeBuilder from '@/components/GbCodeBuilder.vue'
 
 export default {
   name: 'GBConfig',
+  components: { GbCodeBuilder },
   data() {
     return {
       loading: false,
       saving: false,
       form: {
         ip: '', port: 5060, domain: '', deviceId: '', password: '',
-        transport: 'UDP', streamMode: 'UDP', alarm: false, requirePreRegister: true, autoMountCatalog: false
+        transport: 'UDP', streamMode: 'UDP', alarm: false, requirePreRegister: true,
+        autoMountCatalog: false, catalogWithRegion: false
       }
     }
   },
@@ -90,20 +97,23 @@ export default {
             streamMode: c.streamMode || 'UDP',
             alarm: !!c.alarm,
             requirePreRegister: c.requirePreRegister !== false,
-            autoMountCatalog: !!c.autoMountCatalog
+            autoMountCatalog: !!c.autoMountCatalog,
+            catalogWithRegion: !!c.catalogWithRegion
           }
         })
         .finally(() => { this.loading = false })
     },
     save() {
-      if (!(this.form.deviceId || '').trim()) {
+      const deviceId = (this.form.deviceId || '').trim()
+      if (!deviceId) {
         this.$message.warning('请填写平台国标编号')
         return
       }
-      if (!(this.form.domain || '').trim()) {
-        this.$message.warning('请填写国标域')
+      if (!/^\d{20}$/.test(deviceId)) {
+        this.$message.warning('平台国标编号必须为 20 位数字')
         return
       }
+      this.form.deviceId = deviceId
       this.saving = true
       saveGBConfig(this.form)
         .then(() => this.$message.success('已保存，重启服务后生效'))

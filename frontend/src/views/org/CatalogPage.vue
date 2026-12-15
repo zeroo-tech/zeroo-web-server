@@ -66,7 +66,7 @@
               <el-option label="在线" value="online" />
               <el-option label="离线" value="offline" />
             </el-select>
-            <el-button type="primary" icon="el-icon-plus" :disabled="!current" @click="openPicker">添加设备</el-button>
+            <el-button type="primary" icon="el-icon-plus" :disabled="!current || isBusinessRoot" :title="isBusinessRoot ? '业务分组根节点（215）不能直接挂载设备，请在子节点（216 虚拟组织）下挂载' : ''" @click="openPicker">添加设备</el-button>
             <el-button type="danger" plain icon="el-icon-remove-outline" :disabled="!current || selection.length === 0" @click="unmountSelected">移除设备</el-button>
             <el-button icon="el-icon-refresh-right" circle @click="loadDevices" />
           </div>
@@ -116,8 +116,8 @@
     </div>
 
     <!-- 节点新增/编辑 -->
-    <el-dialog :title="nodeDialog.title" :visible.sync="nodeDialog.visible" width="420px" append-to-body>
-      <el-form :model="nodeDialog.form" label-width="80px" size="small">
+    <el-dialog :title="nodeDialog.title" :visible.sync="nodeDialog.visible" :width="isRegion || !useGroupBuilder ? '420px' : '700px'" append-to-body :destroy-on-close="true">
+      <el-form :model="nodeDialog.form" label-width="90px" size="small">
         <!-- 区划：新建时按国标层级选下级编码，自动拼出 2/4/6 位区划码或 6+2 位基层单位码 -->
         <el-form-item v-if="isRegion && nodeDialog.mode === 'create' && regionCompose.mode !== 'manual'" :label="composeLabel">
           <el-select
@@ -149,7 +149,14 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="isRegion ? '区划编码' : '国标节点编码'" :required="isRegion">
-          <el-input v-model="nodeDialog.form.code" maxlength="20" :placeholder="isRegion ? '由上方选择自动填入，或手动输入（2/4/6/8 位）' : '20 位国标节点码，留空自动生成（根 215 / 子 216）'" />
+          <el-input v-if="isRegion || !useGroupBuilder" v-model="nodeDialog.form.code" maxlength="20" :placeholder="isRegion ? '由上方选择自动填入，或手动输入（2/4/6/8 位）' : '20 位国标节点码（历史内部码沿用）'" />
+          <gb-code-builder
+            v-else
+            v-model="nodeDialog.form.code"
+            :scene="nodeDialog.form.parentId ? 'virtual' : 'business'"
+            :platform-code="platformCode"
+            :allow-auto-seq="nodeDialog.mode === 'create'"
+          />
         </el-form-item>
         <el-form-item label="名称" required>
           <el-input v-model="nodeDialog.form.name" maxlength="64" />
@@ -194,13 +201,13 @@
     <!-- 区划编码映射（仅区划） -->
     <el-dialog v-if="isRegion" title="区划节点对外编码映射" :visible.sync="mapping.visible" width="640px" append-to-body @open="loadMappings">
       <el-alert type="info" :closable="false" style="margin-bottom: 12px"
-        title="上级平台指定区划节点国标码时在此配置；未配置则按默认规则推导。" />
+        title="仅在平台配置开启「目录带区划」时生效：区划按 216 虚拟组织节点码派生进目录，此处可覆盖；对外国标码须为 20 位且类型编码（11-13 位）为 216。" />
       <el-form :inline="true" size="mini">
         <el-form-item label="区划编码">
-          <el-input v-model="mapping.form.regionCode" placeholder="如 530102" style="width: 140px" />
+          <el-input v-model="mapping.form.regionCode" placeholder="如 340203" style="width: 140px" />
         </el-form-item>
         <el-form-item label="对外国标码">
-          <el-input v-model="mapping.form.gbCode" placeholder="20 位数字" maxlength="20" style="width: 220px" />
+          <el-input v-model="mapping.form.gbCode" placeholder="20 位数字（类型 216）" maxlength="20" style="width: 220px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" size="mini" :loading="mapping.saving" @click="saveMapping">保存</el-button>
@@ -251,20 +258,28 @@
     </el-dialog>
 
     <!-- 国标目录预览（仅区划） -->
-    <el-dialog v-if="isRegion" title="国标目录预览" :visible.sync="preview.visible" width="820px" append-to-body @open="loadPreview">
+    <el-dialog v-if="isRegion" title="国标目录预览" :visible.sync="preview.visible" width="860px" append-to-body @open="loadPreview">
       <el-alert type="info" :closable="false" style="margin-bottom: 12px"
-        title="按国标目录结构展示：区划节点用原始区划码，业务分组用 20 位 215/216 节点码，区划下挂载的通道挂在区划节点下。" />
+        title="按国标目录结构展示：业务分组用 20 位 215/216 节点码；区划为挂载组织，默认不作为目录节点，只展示原始区划码（开启「目录带区划」后区划按 216 节点码派生）；区划下挂载的通道携带区划码作为 CivilCode。" />
       <el-table v-loading="preview.loading" :data="preview.list" size="small" border height="420" empty-text="暂无目录数据">
         <el-table-column label="类型" width="90" align="center">
           <template v-slot:default="{ row }">
             <el-tag size="mini" effect="plain" :type="previewTypeTag(row.itemType)">{{ previewTypeLabel(row.itemType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="deviceId" label="国标编号" min-width="190" show-overflow-tooltip />
-        <el-table-column prop="parentId" label="上级编号" min-width="190" show-overflow-tooltip />
-        <el-table-column prop="civilCode" label="区划码" width="110" />
-        <el-table-column prop="businessGroup" label="业务分组根" width="190" show-overflow-tooltip />
+        <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+        <el-table-column label="国标编号" min-width="190" show-overflow-tooltip>
+          <template v-slot:default="{ row }">{{ row.deviceId || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="上级编号" min-width="190" show-overflow-tooltip>
+          <template v-slot:default="{ row }">{{ row.parentId || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="区划码" width="110">
+          <template v-slot:default="{ row }">{{ row.civilCode || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="业务分组根" width="190" show-overflow-tooltip>
+          <template v-slot:default="{ row }">{{ row.businessGroup || '—' }}</template>
+        </el-table-column>
       </el-table>
     </el-dialog>
 
@@ -280,11 +295,13 @@ import {
   previewCatalog
 } from '@/api/catalog'
 import { getDictMap } from '@/utils/dict'
+import { getGBConfig } from '@/api/gbConfig'
 import DeviceSelectDialog from '@/components/DeviceSelectDialog.vue'
+import GbCodeBuilder from '@/components/GbCodeBuilder.vue'
 
 export default {
   name: 'CatalogPage',
-  components: { DeviceSelectDialog },
+  components: { DeviceSelectDialog, GbCodeBuilder },
   props: {
     kind: { type: String, default: 'region' } // region | group
   },
@@ -314,12 +331,25 @@ export default {
       mapping: { visible: false, loading: false, saving: false, list: [], form: { regionCode: '', gbCode: '' } },
       move: { visible: false, saving: false, treeKey: 0, picked: false, parentId: null },
       preview: { visible: false, loading: false, list: [] },
-      picker: { visible: false }
+      picker: { visible: false },
+      platformCode: ''
     }
   },
   computed: {
     isRegion() { return this.kind === 'region' },
     title() { return this.isRegion ? '行政区划' : '业务分组' },
+    // 分组节点编码是否用国标编码生成器：新建一律用；编辑仅标准 20 位码用（历史内部码沿用输入框）。
+    useGroupBuilder() {
+      if (this.isRegion) return false
+      if (this.nodeDialog.mode === 'create') return true
+      return /^\d{20}$/.test(this.nodeDialog.form.code || '')
+    },
+    // 业务分组根节点（215）不能直接挂设备（R13）。
+    isBusinessRoot() {
+      if (this.kind !== 'group' || !this.current) return false
+      const code = String(this.current.code || '')
+      return /^\d{20}$/.test(code) && code.slice(10, 13) === '215'
+    },
     composeLabel() {
       return { province: '省级区划', city: '市级区划', district: '区/县', unit: '基层单位' }[this.regionCompose.mode] || ''
     },
@@ -332,6 +362,7 @@ export default {
   mounted() {
     getDictMap('manufacturer').then((m) => { this.manufacturerMap = m || {} })
     getDictMap('device_type').then((m) => { this.deviceTypeMap = m || {} })
+    getGBConfig().then((c) => { this.platformCode = (c && c.deviceId) || '' }).catch(() => {})
   },
   methods: {
     protocolLabel(p) {
@@ -566,6 +597,10 @@ export default {
     },
     openPicker() {
       if (!this.current) return
+      if (this.isBusinessRoot) {
+        this.$message.warning('业务分组根节点（215）不能直接挂载设备，请在其下的虚拟组织（216）节点挂载')
+        return
+      }
       // 取该节点已挂载设备 id 用于禁用勾选（最多 200）。
       listNodeDevices(this.kind, this.current.id, { page: 1, count: 200 })
         .then((data) => { this.mountedIds = ((data && data.list) || []).map((d) => d.id) })
