@@ -1,7 +1,7 @@
 package model
 
 // ---------------------------------------------------------------------------
-// D. 事件与报警：event_type / event / alarm / event_source / event_subscription
+// D. 事件与报警：event_type / event / alarm / event_subscription
 // 表结构唯一权威：sql/init_zws_mysql.sql；本文件仅 GORM 映射。
 // ---------------------------------------------------------------------------
 
@@ -64,21 +64,6 @@ type Alarm struct {
 }
 
 func (Alarm) TableName() string { return "zws_alarm" }
-
-// EventSource 事件来源（zws_event_source）。
-type EventSource struct {
-	ID          int64   `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	DeviceID    int64   `gorm:"column:device_id;index:idx_evsrc_device" json:"deviceId"`
-	ChannelID   *int64  `gorm:"column:channel_id" json:"channelId"`
-	Kind        *string `gorm:"column:kind;size:32" json:"kind"`
-	ExternalKey *string `gorm:"column:external_key;size:255" json:"externalKey"`
-	Enabled     bool    `gorm:"column:enabled" json:"enabled"`
-	ConfigJSON  *string `gorm:"column:config_json" json:"-"`
-	CreateTime  string  `gorm:"column:create_time;size:50" json:"createTime"`
-	UpdateTime  string  `gorm:"column:update_time;size:50" json:"updateTime"`
-}
-
-func (EventSource) TableName() string { return "zws_event_source" }
 
 // EventSubscription 订阅/布防状态（zws_event_subscription）。
 type EventSubscription struct {

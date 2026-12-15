@@ -415,25 +415,6 @@ CREATE TABLE `zws_alarm`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='报警（事件投影 + 处置状态）';
 
-DROP TABLE IF EXISTS `zws_event_source`;
-CREATE TABLE `zws_event_source`
-(
-    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `device_id`    BIGINT       NOT NULL COMMENT '设备',
-    `channel_id`   BIGINT       DEFAULT NULL COMMENT '通道（可空）',
-    `kind`         VARCHAR(32)  DEFAULT NULL COMMENT 'gb_alarm/onvif_pullpoint',
-    `external_key` VARCHAR(255) DEFAULT NULL COMMENT '协议侧标识',
-    `enabled`      TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否启用',
-    `config_json`  TEXT COMMENT '配置',
-    `create_time`  VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
-    `update_time`  VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '更新时间',
-    PRIMARY KEY (`id`),
-    KEY `idx_evsrc_device` (`device_id`),
-    CONSTRAINT `fk_evsrc_device` FOREIGN KEY (`device_id`) REFERENCES `zws_device` (`id`) ON DELETE CASCADE,
-    CONSTRAINT `fk_evsrc_channel` FOREIGN KEY (`channel_id`) REFERENCES `zws_channel` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4 COMMENT ='事件来源';
-
 DROP TABLE IF EXISTS `zws_event_subscription`;
 CREATE TABLE `zws_event_subscription`
 (
