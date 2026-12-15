@@ -475,6 +475,7 @@ CREATE TABLE `zws_gb_sip_config`
     `transport`            VARCHAR(16) NOT NULL DEFAULT 'UDP' COMMENT 'SIP 传输 UDP|TCP',
     `stream_mode`          VARCHAR(16) NOT NULL DEFAULT 'UDP' COMMENT 'RTP 传输 UDP|TCP',
     `auto_mount_catalog`   TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '设备上报目录时按区划自动建树并挂载',
+    `catalog_with_region`  TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '国标目录中是否包含区划节点（开启按 R12 派生 216 节点，默认关）',
     `create_time`          VARCHAR(50) NOT NULL DEFAULT '' COMMENT '创建时间',
     `update_time`          VARCHAR(50) NOT NULL DEFAULT '' COMMENT '更新时间'
 ) ENGINE = InnoDB

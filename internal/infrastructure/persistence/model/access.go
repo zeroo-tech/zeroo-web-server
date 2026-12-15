@@ -52,14 +52,14 @@ type Channel struct {
 	InternalCode string  `gorm:"column:internal_code;size:32;uniqueIndex:uk_channel_internal_code" json:"internalCode"`
 	GBCode       *string `gorm:"column:gb_code;size:20" json:"gbCode"`
 	// (device_id, external_key) 由 DDL 函数唯一索引 uk_channel_device_ext 约束（空串按 NULLIF 处理）
-	ExternalKey  string  `gorm:"column:external_key;size:255" json:"externalKey"`
-	Kind         string  `gorm:"column:kind;size:32" json:"kind"`
-	ChannelType  string  `gorm:"column:channel_type;size:32" json:"channelType"`
-	Name         string  `gorm:"column:name;size:255" json:"name"`
-	Online       bool    `gorm:"column:online" json:"online"`
-	Status       string  `gorm:"column:status;size:32" json:"status"`
-	CreateTime   string  `gorm:"column:create_time;size:50" json:"createTime"`
-	UpdateTime   string  `gorm:"column:update_time;size:50" json:"updateTime"`
+	ExternalKey string `gorm:"column:external_key;size:255" json:"externalKey"`
+	Kind        string `gorm:"column:kind;size:32" json:"kind"`
+	ChannelType string `gorm:"column:channel_type;size:32" json:"channelType"`
+	Name        string `gorm:"column:name;size:255" json:"name"`
+	Online      bool   `gorm:"column:online" json:"online"`
+	Status      string `gorm:"column:status;size:32" json:"status"`
+	CreateTime  string `gorm:"column:create_time;size:50" json:"createTime"`
+	UpdateTime  string `gorm:"column:update_time;size:50" json:"updateTime"`
 }
 
 func (Channel) TableName() string { return "zws_channel" }
@@ -160,6 +160,7 @@ type GBSIPConfig struct {
 	Transport          string `gorm:"column:transport;size:16" json:"transport"`
 	StreamMode         string `gorm:"column:stream_mode;size:16" json:"streamMode"`
 	AutoMountCatalog   bool   `gorm:"column:auto_mount_catalog" json:"autoMountCatalog"`
+	CatalogWithRegion  bool   `gorm:"column:catalog_with_region" json:"catalogWithRegion"`
 	CreateTime         string `gorm:"column:create_time;size:50" json:"createTime"`
 	UpdateTime         string `gorm:"column:update_time;size:50" json:"updateTime"`
 }

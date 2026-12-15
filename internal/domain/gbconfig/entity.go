@@ -14,6 +14,8 @@ type Config struct {
 	StreamMode         string `json:"streamMode"`
 	// AutoMountCatalog 设备上报目录时按区划自动建树并挂载（默认关）。
 	AutoMountCatalog bool `json:"autoMountCatalog"`
+	// CatalogWithRegion 国标目录中是否包含区划节点（默认关；开启后按 R12 派生 216 节点）。
+	CatalogWithRegion bool `json:"catalogWithRegion"`
 }
 
 // Repository 配置仓储。

@@ -37,6 +37,7 @@ func (r *GBConfigRepository) Get() (*gbconfig.Config, error) {
 		Transport:          m.Transport,
 		StreamMode:         m.StreamMode,
 		AutoMountCatalog:   m.AutoMountCatalog,
+		CatalogWithRegion:  m.CatalogWithRegion,
 	}, nil
 }
 
@@ -49,7 +50,8 @@ func (r *GBConfigRepository) Update(c *gbconfig.Config) error {
 			ID: 1, IP: c.IP, Port: c.Port, Domain: c.Domain, DeviceID: c.DeviceID,
 			Password: c.Password, Alarm: c.Alarm, RequirePreRegister: c.RequirePreRegister,
 			Transport: c.Transport, StreamMode: c.StreamMode, AutoMountCatalog: c.AutoMountCatalog,
-			UpdateTime: now,
+			CatalogWithRegion: c.CatalogWithRegion,
+			UpdateTime:        now,
 		}).Error
 	}
 	if err != nil {
@@ -66,6 +68,7 @@ func (r *GBConfigRepository) Update(c *gbconfig.Config) error {
 		"transport":            c.Transport,
 		"stream_mode":          c.StreamMode,
 		"auto_mount_catalog":   c.AutoMountCatalog,
+		"catalog_with_region":  c.CatalogWithRegion,
 		"update_time":          now,
 	}).Error
 }

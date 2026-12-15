@@ -39,6 +39,8 @@ type gbConfigReq struct {
 	RequirePreRegister bool   `json:"requirePreRegister"`
 	Transport          string `json:"transport"`
 	StreamMode         string `json:"streamMode"`
+	AutoMountCatalog   bool   `json:"autoMountCatalog"`
+	CatalogWithRegion  bool   `json:"catalogWithRegion"`
 }
 
 // Save PUT /api/v1/gb-config 保存国标 SIP 配置（密码留空=不修改；保存后需重启生效）。
@@ -51,6 +53,7 @@ func (h *GBConfigHandler) Save(c *gin.Context) {
 	cfg := &domaingb.Config{
 		IP: req.IP, Port: req.Port, Domain: req.Domain, DeviceID: req.DeviceID, Password: req.Password,
 		Alarm: req.Alarm, RequirePreRegister: req.RequirePreRegister, Transport: req.Transport, StreamMode: req.StreamMode,
+		AutoMountCatalog: req.AutoMountCatalog, CatalogWithRegion: req.CatalogWithRegion,
 	}
 	saved, err := h.svc.Save(cfg)
 	if err != nil {

@@ -27,6 +27,7 @@ func NewRouter(
 	recordHandler *handler.RecordHandler,
 	infraHandler *handler.InfraHandler,
 	catalogHandler *handler.CatalogHandler,
+	gbCodeHandler *handler.GBCodeHandler,
 	mapConfigHandler *handler.MapConfigHandler,
 	userHandler *handler.UserHandler,
 	roleHandler *handler.RoleHandler,
@@ -214,6 +215,8 @@ func NewRouter(
 			}
 			// 国标目录预览（区划/分组/区划下挂载通道）。
 			api.GET("/catalog/preview", catalogHandler.CatalogPreview)
+			// 国标编码字典（行业 / 类型 / 网络，编码生成器用）。
+			api.GET("/gbcode/dicts", gbCodeHandler.Dicts)
 
 			// G 切片：用户 / 角色 / 接入鉴权。
 			users := api.Group("/users")
