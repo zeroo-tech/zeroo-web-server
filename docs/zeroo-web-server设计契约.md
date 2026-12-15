@@ -62,7 +62,7 @@
 | A 物模型与接入 | **本期实现（第 1 批）** | `zws_device`、`zws_access_binding`、`zws_channel`、`zws_device_ext`、`zws_channel_ext`、`zws_stream_profile` |
 | B 能力体系 | **本期实现（第 1 批）** | `zws_protocol_operation`、`zws_capability` |
 | C 目录与归属 | **本期实现** | `zws_region`、`zws_group`、`zws_catalog`、`zws_region_code_mapping` |
-| D 事件与报警 | **表已建（批次 3 起写入）** | `zws_event_type`、`zws_event`、`zws_alarm`、`zws_event_source`、`zws_event_subscription` |
+| D 事件与报警 | **表已建（批次 3 起写入）** | `zws_event_type`、`zws_event`、`zws_alarm`、`zws_event_subscription` |
 | E 媒体与存储 | 节点 + 录制/云端录像本期实现 | `zws_media_server`、`zws_storage_node`、`zws_record_plan`、`zws_record_plan_channel`、`zws_cloud_record` |
 | F 业务叠加 | 待实现 | （后续登记） |
 | H 插件与代理接入 | **本期实现（P1 起，受 `plugaccess` 编译开关门控）** | `zws_agent`、`zws_plugin`（并扩展 A 切片 `zws_access_binding.plugin_instance_id`） |
@@ -101,7 +101,7 @@
 | storage_kind | VARCHAR(16) | 存储来源：`cloud` 云端（ZCS）/ `device` 设备本地（NVR）；回放按此反查链路 |
 | online / enabled / status | TINYINT/TINYINT/VARCHAR | 运行时在线 / 启用 / 注册状态 |
 
-**`zws_access_binding` 接入绑定**（设备 1:1）：`device_id` 唯一；`protocol`(gb28181/onvif/plugin) + `external_id`（GB码/ONVIF地址/插件 deviceUID）复合唯一（`NULLIF('')`）；`config_json` 存协议凭据（对外脱敏）；`last_seen` 心跳(unix ms)。插件接入（H 切片）：`protocol='plugin'`、`mode='active'`、`plugin_instance_id`（VARCHAR(32)，约定最长 32、超长截断）关联运行期 `zws_plugin.instance_id`、`config_json={driverParams,protocol:厂商协议}`。
+**`zws_access_binding` 接入绑定**（设备 1:1，拍板不做 1:N：一台设备只走一种协议接入）：`device_id` 唯一；`protocol`(gb28181/onvif/plugin) + `external_id`（GB码/ONVIF地址/插件 deviceUID）复合唯一（`NULLIF('')`）；`config_json` 存协议凭据（对外脱敏）；`last_seen` 心跳(unix ms)。插件接入（H 切片）：`protocol='plugin'`、`mode='active'`、`plugin_instance_id`（VARCHAR(32)，约定最长 32、超长截断）关联运行期 `zws_plugin.instance_id`、`config_json={driverParams,protocol:厂商协议}`。
 
 **`zws_channel` 通道**：`internal_code` UK、`gb_code`（函数唯一）、`external_key`（协议侧标识：GB 通道号 / ONVIF 物理视频源 `videoSourceToken` / 插件通道号）、`(device_id, external_key)` 复合唯一（函数唯一，空串按 `NULLIF` 处理，同步幂等的数据库兜底）、`kind`（video_sensor 等）、`online/status`；`device_id` 外键。
 > 归一化：**一个物理视频源 = 一个通道**（ONVIF 同源的多个 profile 不再拆成多个通道）；通道默认名 `<设备名称>_channel_<物理通道号>`（与国标兜底命名一致），用户改名在重同步时保留。
@@ -181,12 +181,7 @@
 - `create_time VARCHAR(50)`
 - 索引：`(alarm_time)`、`(status)`、`(device_id)`；UK `event_ref`。
 
-**`zws_event_source` 事件来源（可配置，批次 4 起用于 ONVIF 事件通道/来源映射）**
-
-- `id` PK AI；`device_id` FK→device（级联删）；`channel_id` FK→channel（可空，级联删）
-- `kind VARCHAR(32)`（gb_alarm / onvif_pullpoint …）、`external_key VARCHAR(255)`
-- `enabled TINYINT(1)`、`config_json TEXT`
-- `create_time/update_time VARCHAR(50)`
+> 事件来源配置表（原 `zws_event_source`）已删除：全链路无读写，ONVIF 等来源映射内置在驱动里，不单独建表。
 
 **`zws_event_subscription` 订阅/布防状态（核心）**
 

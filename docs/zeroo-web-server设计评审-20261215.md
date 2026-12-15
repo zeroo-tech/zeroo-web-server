@@ -24,7 +24,7 @@
 - **场景**：GB 目录同步 / ONVIF 码流同步 / 插件同步通道时，NVR 等设备某次上报的通道列表暂缺一路（临时通道不全），平台按“不在本次列表里的通道”执行 `DeleteChannelsNotIn`。
 - **现在**：`zws_event.channel_id` 外键是 `ON DELETE CASCADE`；`zws_alarm` 经 `fk_alarm_event → zws_event` 级联。
 - **会坏**：删通道一行，该通道所有历史事件和报警一起被级联删掉。
-- **改法（拍板结论）**：`fk_event_channel` 改 `ON DELETE SET NULL`，保留历史事件/报警（展示靠冗余 `channel_internal_code`）。`fk_event_device` 维持 `ON DELETE CASCADE`（删设备同步删事件是原设计，设备不在了留事件无意义）。`zws_event_source.channel_id` 级联删保持不变。
+- **改法（拍板结论）**：`fk_event_channel` 改 `ON DELETE SET NULL`，保留历史事件/报警（展示靠冗余 `channel_internal_code`）。`fk_event_device` 维持 `ON DELETE CASCADE`（删设备同步删事件是原设计，设备不在了留事件无意义）。（原 `zws_event_source` 表已按待拍板结论删除。）
 
 ### 4. 事件图片 24 小时后全部失效 —— 已修
 - **场景**：隔几天回看报警列表里的抓拍图。
@@ -134,20 +134,20 @@
 - **改法**：出站统一用 agent 独占口令；探活只对“未登录”补登录；补订阅可重试/落状态由探活对账。
 - **落地**：`port.IPCClientFactory.For(endpoint, agentToken)` 带所属 agent 独占口令（`plugin.AgentAccessToken`，未签发回退接入口令），插件接入/事件订阅/预览取流所有出站调用统一；`agent.SetState` 控制调用改用 `ag.Token`。探活 `probeDevice` 仅在 `port.IsNotLoggedIn` 时补登录，其它错误直接置离线。补订阅新增 `event.SubStatusPending`：会话恢复把订阅置 `pending` 并清 `remote_id` 后尝试下发，失败保留 `pending`，每轮在线探活经 `eventsub.ReconcileDevice` 重试（状态落库，平台重启可接上）。
 
-### 19. 边缘网关：一 agent 多插件三个卡点 —— 部分已修（②待拍板）
+### 19. 边缘网关：一 agent 多插件三个卡点 —— 已修（②拍板维持 1:1）
 - **场景**：一个 agent 挂多个设备接入插件；或同一设备既被插件管又走 GB 上报。
 - **现在**：agent→插件→设备两层关系正确（复用统一资产表），但：① 绑定唯一键未带插件实例（第 2 条）；② 设备↔绑定 1:1，不能多协议接入并存；③ 插件能力不投影统一能力表（第 11 条）。
 - **改法**：先修 2、11；第 ② 点待拍板。
-- **落地**：① 已按第 2 条拍板收敛（`instance_id/plugin_instance_id` 统一 32 位截断，绑定唯一键保持 `(protocol, external_id)`、`deviceUID=ip:port` 跨实例撞车即拒）；③ 已按第 11 条落地（插件 manifest 能力 ∩ 协议矩阵推演后写 `zws_capability`）。② 设备↔绑定仍为 1:1（`zws_access_binding.device_id` 唯一），是否改 1:N 待拍板。
+- **落地**：① 已按第 2 条拍板收敛（`instance_id/plugin_instance_id` 统一 32 位截断，绑定唯一键保持 `(protocol, external_id)`、`deviceUID=ip:port` 跨实例撞车即拒）；③ 已按第 11 条落地（插件 manifest 能力 ∩ 协议矩阵推演后写 `zws_capability`）；② 拍板维持设备↔绑定 1:1（一台设备只走一种协议接入），契约 §2.2 已写明。
 
-## 三、待拍板
+## 三、已拍板
 
-- **设备与接入绑定**：保持 1:1（写进契约，不做多协议）还是改 1:N？决定第 19 条怎么收。
-- **`zws_event_source` 表**：全链路无人读写（ONVIF 来源映射硬编码在代码里）——删表，还是补读写并让映射走表？
+- **设备与接入绑定**：已定——**维持 1:1**（一台设备只走一种协议接入）；契约 §2.2 已写明，第 19 条收尾。
+- **`zws_event_source` 表**：已定——**删表**（全链路无读写，ONVIF 来源映射内置在驱动里）；已从 `sql/init_zws_mysql.sql`、GORM 模型与契约移除。
 - **云端回放签名**：已定——**云端回放不签名**（ZCS 源码无鉴权实现，推送密钥无法生效），删除云端地址上的 token/exp，靠网络边界保护；如后续需要，先给 ZCS 补验签再开。
 
 ## 建议先修顺序
 
-**第一梯队（会真出错的）**：1（已修）→ 2 → 3 → 7 → 4 → 6 → 5 → 8
-**第二梯队（收敛抽象）**：11 能力 `Resolve` → 14 接入 Driver → 12 播放 URL 收敛 → 13 选节点策略 → 15 统一事件 Ingest
-**第三梯队（待拍板）**：设备↔绑定 1:N 与否、`zws_event_source` 去留、云端回放签名
+**第一梯队（会真出错的）**：1（已修）→ 2（已修）→ 3（已修）→ 7（复核非问题）→ 4（已修）→ 6（已修）→ 5（已修）→ 8（已修）
+**第二梯队（收敛抽象）**：11 能力 `Resolve`（已修）→ 14 接入 Driver（已修）→ 12 播放 URL 收敛（已修）→ 13 选节点策略（已修）→ 15 统一事件 Ingest（已修）
+**第三梯队（已拍板）**：16/17 区划树（已修）、18 agent 边界（已修）、19 边缘网关（已修）
