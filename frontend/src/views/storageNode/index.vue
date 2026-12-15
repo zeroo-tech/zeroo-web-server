@@ -16,6 +16,12 @@
             <el-input v-model="row.name" size="mini" maxlength="128" />
           </template>
         </el-table-column>
+        <el-table-column prop="nodeId" label="节点标识" min-width="170" show-overflow-tooltip />
+        <el-table-column label="类型" width="90" align="center">
+          <template v-slot:default="{ row }">
+            <el-tag size="small" effect="plain" :type="typeTag(row.type)">{{ typeLabel(row.type) }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="ip" label="IP" width="140" show-overflow-tooltip />
         <el-table-column prop="httpPort" label="HTTP 端口" width="95" align="center" />
         <el-table-column prop="rtspPort" label="回放 RTSP 端口" width="115" align="center" />
@@ -61,6 +67,12 @@ export default {
     this.load()
   },
   methods: {
+    typeLabel(t) {
+      return t === 'all' ? '流媒体+存储' : '存储'
+    },
+    typeTag(t) {
+      return t === 'all' ? 'warning' : ''
+    },
     fmtTime(ms) {
       if (!ms) return '—'
       const d = new Date(Number(ms))
@@ -85,7 +97,7 @@ export default {
     },
     remove(row) {
       if (row.online) return
-      this.$confirm(`删除后该节点将从列表移除（不可恢复），其名下云端录像记录将一并删除，确认删除「${row.name || row.ip}」吗？`, '删除节点', {
+      this.$confirm(`删除后该节点将从列表移除（不可恢复），其名下云端录像记录将一并删除，确认删除「${row.name || row.nodeId}」吗？`, '删除节点', {
         type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消'
       }).then(() => {
         return deleteStorageNode(row.id)

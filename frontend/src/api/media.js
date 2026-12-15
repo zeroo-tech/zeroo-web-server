@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 
-// 媒体节点列表（ZMS 自注册）
+// 媒体节点列表（ZMF 自注册，type = media/all）
 export function listMediaServers() {
   return request.get('/media-servers')
 }
@@ -15,7 +15,7 @@ export function deleteMediaServer(id) {
   return request.delete(`/media-servers/${id}`)
 }
 
-// 存储节点列表（ZCS 自注册）
+// 存储节点列表（ZMF 自注册，type = storage/all）
 export function listStorageNodes() {
   return request.get('/storage-nodes')
 }
