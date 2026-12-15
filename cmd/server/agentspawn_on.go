@@ -81,7 +81,9 @@ func maybeSpawnLocalAgent(cfg *config.Config, agentToken string) {
 				continue
 			}
 			if job != nil {
-				job.Assign(cmd.Process)
+				if err := job.Assign(cmd.Process); err != nil {
+					log.Printf("[agent] 加入 Job 失败（pid=%d，孤儿保护失效）: %v", cmd.Process.Pid, err)
+				}
 			}
 			log.Printf("[agent] zws-agent 已启动 pid=%d", cmd.Process.Pid)
 			started := time.Now()

@@ -24,7 +24,7 @@ func (j *Job) Attach(cmd *exec.Cmd) {
 }
 
 // Assign 在 Linux 无需额外处理。
-func (j *Job) Assign(p *os.Process) {}
+func (j *Job) Assign(p *os.Process) error { return nil }
 
 // Close 无操作。
 func (j *Job) Close() {}

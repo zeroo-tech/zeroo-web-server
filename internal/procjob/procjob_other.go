@@ -18,7 +18,7 @@ func New() (*Job, error) { return &Job{}, nil }
 func (j *Job) Attach(cmd *exec.Cmd) {}
 
 // Assign 无操作。
-func (j *Job) Assign(p *os.Process) {}
+func (j *Job) Assign(p *os.Process) error { return nil }
 
 // Close 无操作。
 func (j *Job) Close() {}

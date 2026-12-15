@@ -37,18 +37,19 @@ func New() (*Job, error) {
 // Attach 是 Start 前的平台钩子（Windows 无需额外属性）。
 func (j *Job) Attach(cmd *exec.Cmd) {}
 
-// Assign 把已启动的子进程加入本 Job。失败仅放弃保护（不致命），正常退出仍有调用方兜底。
-func (j *Job) Assign(p *os.Process) {
+// Assign 把已启动的子进程加入本 Job。失败时返回错误，调用方只记录不致命
+// （正常退出仍有 stopAll/显式 Kill 兜底，但硬杀/崩溃时子进程可能成为孤儿）。
+func (j *Job) Assign(p *os.Process) error {
 	if j == nil || j.handle == 0 || p == nil {
-		return
+		return nil
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false,
 		uint32(p.Pid))
 	if err != nil {
-		return
+		return err
 	}
 	defer windows.CloseHandle(h)
-	_ = windows.AssignProcessToJobObject(j.handle, h)
+	return windows.AssignProcessToJobObject(j.handle, h)
 }
 
 // Close 关闭 Job 句柄（同时触发子进程回收）。
