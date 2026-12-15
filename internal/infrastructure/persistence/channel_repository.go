@@ -55,6 +55,11 @@ func (r *ChannelRepository) UpsertChannel(ch *channel.Channel) (*channel.Channel
 			UpdateTime:   ch.UpdateTime,
 		}
 		if err := r.db.Create(m).Error; err != nil {
+			// 并发同步可能撞 uk_channel_device_ext：回查已落库的行，按更新处理
+			var again model.Channel
+			if e := r.db.Where("device_id = ? AND external_key = ?", ch.DeviceID, ch.ExternalKey).First(&again).Error; e == nil {
+				return r.updateChannelRow(again.ID, ch)
+			}
 			return nil, err
 		}
 		return toChannel(m), nil

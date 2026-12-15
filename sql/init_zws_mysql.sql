@@ -107,7 +107,7 @@ CREATE TABLE `zws_access_binding`
     `mode`               VARCHAR(16)  NOT NULL DEFAULT '' COMMENT 'passive | active',
     `external_id`        VARCHAR(255) NOT NULL DEFAULT '' COMMENT '协议侧设备号（GB码/ONVIF地址/插件deviceUID）',
     `endpoint`           VARCHAR(255) DEFAULT NULL COMMENT 'ip:port',
-    `plugin_instance_id` VARCHAR(128) NOT NULL DEFAULT '' COMMENT '插件实例ID（protocol=plugin 时关联 zws_plugin.instance_id）',
+    `plugin_instance_id` VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '插件实例ID（protocol=plugin 时关联 zws_plugin.instance_id，约定最长32）',
     `config_json`        LONGTEXT COMMENT '协议凭据/参数（GB密码/ONVIF用户名密码等）',
     `status`             VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '接入状态',
     `last_seen`          BIGINT       NOT NULL DEFAULT 0 COMMENT '最近心跳(unix ms)',
@@ -139,6 +139,7 @@ CREATE TABLE `zws_channel`
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_channel_internal_code` (`internal_code`),
     UNIQUE KEY `uk_channel_gb_code` ((NULLIF(`gb_code`, ''))),
+    UNIQUE KEY `uk_channel_device_ext` (`device_id`, (NULLIF(`external_key`, ''))),
     KEY `idx_channel_device` (`device_id`),
     CONSTRAINT `fk_channel_device` FOREIGN KEY (`device_id`) REFERENCES `zws_device` (`id`) ON DELETE CASCADE
 ) ENGINE = InnoDB
@@ -812,7 +813,7 @@ DROP TABLE IF EXISTS `zws_plugin`;
 CREATE TABLE `zws_plugin`
 (
     `id`                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `instance_id`       VARCHAR(160) NOT NULL COMMENT '实例ID（=<agent_id>-<plugin_id>）',
+    `instance_id`       VARCHAR(32)  NOT NULL COMMENT '实例ID（=<agent_id>-<plugin_id>，约定最长32，超长截断）',
     `agent_id`          VARCHAR(128) NOT NULL DEFAULT '' COMMENT '所属 agent',
     `plugin_id`         VARCHAR(128) NOT NULL DEFAULT '' COMMENT '插件标识',
     `name`              VARCHAR(128) NOT NULL DEFAULT '' COMMENT '插件名称',

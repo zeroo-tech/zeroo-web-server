@@ -113,6 +113,7 @@ func (s *Service) Upsert(ctx context.Context, req ReportRequest, presented strin
 		if instanceID == "" {
 			instanceID = req.AgentID + "-" + rep.PluginID
 		}
+		instanceID = plugin.ClipInstanceID(instanceID) // 约定最长 32，超长截断
 		ds := rep.DesiredState
 		if ds == "" {
 			ds = plugin.DesiredEnabled

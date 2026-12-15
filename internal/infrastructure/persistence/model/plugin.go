@@ -26,7 +26,7 @@ func (Agent) TableName() string { return "zws_agent" }
 // Plugin 插件实例（zws_plugin，manifest + 运行态合一）。
 type Plugin struct {
 	ID               int64   `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	InstanceID       string  `gorm:"column:instance_id;size:160;uniqueIndex:uk_plugin_instance" json:"instanceId"`
+	InstanceID       string  `gorm:"column:instance_id;size:32;uniqueIndex:uk_plugin_instance" json:"instanceId"`
 	AgentID          string  `gorm:"column:agent_id;size:128;uniqueIndex:uk_plugin_agent_plugin,priority:1;index:idx_plugin_agent" json:"agentId"`
 	PluginID         string  `gorm:"column:plugin_id;size:128;uniqueIndex:uk_plugin_agent_plugin,priority:2" json:"pluginId"`
 	Name             string  `gorm:"column:name;size:128" json:"name"`

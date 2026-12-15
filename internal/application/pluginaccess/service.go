@@ -109,7 +109,7 @@ func (s *Service) CreatePluginDevice(ctx context.Context, in port.PluginCreateIn
 		Mode:             device.ModeActive,
 		ExternalID:       deviceUID,
 		Endpoint:         pl.Endpoint,
-		PluginInstanceID: pl.InstanceID,
+		PluginInstanceID: plugin.ClipInstanceID(pl.InstanceID),
 		ConfigJSON:       string(cfg),
 		Status:           device.StatusOn,
 		LastSeen:         time.Now().UnixMilli(),
@@ -147,7 +147,7 @@ func ResolveBindingPlugin(devices device.Repository, plugins plugin.Repository, 
 		if p.PluginID != cfg.PluginID || !p.Online || p.Endpoint == "" {
 			continue
 		}
-		b.PluginInstanceID = p.InstanceID
+		b.PluginInstanceID = plugin.ClipInstanceID(p.InstanceID)
 		if uerr := devices.UpsertBinding(b); uerr != nil {
 			log.Printf("回填绑定 plugin_instance_id 失败(device=%d): %v", b.DeviceID, uerr)
 		}

@@ -34,8 +34,8 @@ type AccessBinding struct {
 	Mode       string  `gorm:"column:mode;size:16" json:"mode"`
 	ExternalID string  `gorm:"column:external_id;size:255" json:"externalId"`
 	Endpoint   *string `gorm:"column:endpoint;size:255" json:"endpoint"`
-	// PluginInstanceID 插件实例ID（protocol=plugin 时关联 zws_plugin.instance_id）。
-	PluginInstanceID string  `gorm:"column:plugin_instance_id;size:128;index:idx_binding_plugin" json:"pluginInstanceId"`
+	// PluginInstanceID 插件实例ID（protocol=plugin 时关联 zws_plugin.instance_id，约定最长 32）。
+	PluginInstanceID string  `gorm:"column:plugin_instance_id;size:32;index:idx_binding_plugin" json:"pluginInstanceId"`
 	ConfigJSON       *string `gorm:"column:config_json" json:"-"`
 	Status           string  `gorm:"column:status;size:32" json:"status"`
 	LastSeen         int64   `gorm:"column:last_seen" json:"lastSeen"`
@@ -51,6 +51,7 @@ type Channel struct {
 	DeviceID     int64   `gorm:"column:device_id;index:idx_channel_device" json:"deviceId"`
 	InternalCode string  `gorm:"column:internal_code;size:32;uniqueIndex:uk_channel_internal_code" json:"internalCode"`
 	GBCode       *string `gorm:"column:gb_code;size:20" json:"gbCode"`
+	// (device_id, external_key) 由 DDL 函数唯一索引 uk_channel_device_ext 约束（空串按 NULLIF 处理）
 	ExternalKey  string  `gorm:"column:external_key;size:255" json:"externalKey"`
 	Kind         string  `gorm:"column:kind;size:32" json:"kind"`
 	ChannelType  string  `gorm:"column:channel_type;size:32" json:"channelType"`

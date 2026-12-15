@@ -21,6 +21,18 @@ const (
 	ActionRestart = "restart"
 )
 
+// InstanceIDMaxLen 是约定口径：instance_id / plugin_instance_id 各自最长 32 字符，超长截断。
+const InstanceIDMaxLen = 32
+
+// ClipInstanceID 把插件实例 ID 截断到约定长度（按字符截，与 VARCHAR(32) 口径一致）。
+func ClipInstanceID(s string) string {
+	r := []rune(s)
+	if len(r) <= InstanceIDMaxLen {
+		return s
+	}
+	return string(r[:InstanceIDMaxLen])
+}
+
 // Agent 代理宿主。
 type Agent struct {
 	ID       int64  `json:"id"`
