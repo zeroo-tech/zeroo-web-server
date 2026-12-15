@@ -41,6 +41,8 @@ type MediaClient interface {
 	OpenRTP(ctx context.Context, ip string, httpPort int, secret, app, stream string, tcpMode int) (int, error)
 	CloseRTP(ctx context.Context, ip string, httpPort int, secret, app, stream string) error
 	CloseStream(ctx context.Context, ip string, httpPort int, secret, app, stream string) error
+	// AddStreamProxy 让媒体节点以 RTSP 拉流方式代理源流（插件 rtsp_url 回退），返回代理 key。
+	AddStreamProxy(ctx context.Context, ip string, httpPort int, secret, app, stream, sourceURL string) (string, error)
 	// AddReplayProxy 让媒体节点以 RTSP 拉流方式代理设备侧回放源（ONVIF Replay）。
 	// fromMs/toMs 为期望起播/结束的绝对时间（epoch 毫秒），媒体节点据此在
 	// RTSP SETUP/PLAY 里按 ONVIF Replay 规范定位（replay=1&range_from/range_to）。
@@ -66,12 +68,35 @@ type ONVIFPlaybacker interface {
 	ReplayURI(ctx context.Context, deviceID int64, recordingToken string) (string, error)
 }
 
+// PluginPush 插件推流目标（ZMS OpenRTP 分配的收流口）。
+type PluginPush struct {
+	SDPIP   string
+	RTPPort int
+	Mode    string
+}
+
+// PluginPlaybackSource 插件回放流源：rtp_push=已向 ZMS 推流；rtsp_url=给出 RTSP 地址。
+type PluginPlaybackSource struct {
+	Transport string
+	RTSPURL   string
+}
+
+// PluginPlaybacker 插件回放能力（经 agent 反代调用插件 IPC，cmd/server 适配注入）。
+// instanceID 为绑定记录的插件实例标识，deviceUID 为绑定外部标识（设备 UID），
+// channelKey 为通道外部键（插件通道号）。
+type PluginPlaybacker interface {
+	QueryRecords(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, stream string, fromMs, toMs int64) ([]port.RecordedSegment, error)
+	Start(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, stream string, startMs, endMs int64, push *PluginPush) (*PluginPlaybackSource, error)
+	Stop(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, stream string) error
+}
+
 // Service 设备侧回放服务。
 type Service struct {
-	media domainmedia.Repository
-	zms   MediaClient
-	gb    GBPlaybacker
-	onvif ONVIFPlaybacker
+	media  domainmedia.Repository
+	zms    MediaClient
+	gb     GBPlaybacker
+	onvif  ONVIFPlaybacker
+	plugin PluginPlaybacker
 
 	recordTimeout time.Duration
 	seq           atomic.Int64
@@ -88,8 +113,12 @@ type session struct {
 	channelID int64
 	protocol  string
 	stream    string
-	proxyKey  string // ONVIF：ZMS 拉流代理 key（停止时精确删除）
+	proxyKey  string // ONVIF/插件：ZMS 拉流代理 key（停止时精确删除）
 	node      domainmedia.Node
+	// 插件会话恢复信息
+	pluginInstID string
+	pluginExtID  string
+	pluginChKey  string
 }
 
 func NewService(media domainmedia.Repository, zms MediaClient) *Service {
@@ -117,6 +146,15 @@ func (s *Service) SetONVIFPlaybacker(pb ONVIFPlaybacker) {
 	}
 	s.drivers[device.ProtocolONVIF] = onvifDriver{s: s, pb: pb}
 	s.onvif = pb
+}
+
+// SetPluginPlaybacker 注入 SDK 插件回放能力（仅 plugaccess 编译时由 main 注入）。
+func (s *Service) SetPluginPlaybacker(pb PluginPlaybacker) {
+	if pb == nil {
+		return
+	}
+	s.drivers[device.ProtocolPlugin] = pluginDriver{s: s}
+	s.plugin = pb
 }
 
 // ListRecords 设备侧录像检索（record.deviceProvider 调用）。
@@ -190,6 +228,18 @@ func (s *Service) closeSession(ctx context.Context, sess *session) {
 		if sess.proxyKey != "" {
 			_ = s.zms.DelStreamProxy(ctx, sess.node.IP, sess.node.HTTPPort, sess.node.Secret, sess.proxyKey)
 		}
+		_ = s.zms.CloseStream(ctx, sess.node.IP, sess.node.HTTPPort, sess.node.Secret, liveApp, sess.stream)
+	case device.ProtocolPlugin:
+		if pb := s.plugin; pb != nil {
+			_ = pb.Stop(ctx, sess.pluginInstID, sess.deviceID, sess.pluginExtID, sess.pluginChKey, sess.stream)
+		}
+		if s.zms == nil {
+			return
+		}
+		if sess.proxyKey != "" {
+			_ = s.zms.DelStreamProxy(ctx, sess.node.IP, sess.node.HTTPPort, sess.node.Secret, sess.proxyKey)
+		}
+		_ = s.zms.CloseRTP(ctx, sess.node.IP, sess.node.HTTPPort, sess.node.Secret, liveApp, sess.stream)
 		_ = s.zms.CloseStream(ctx, sess.node.IP, sess.node.HTTPPort, sess.node.Secret, liveApp, sess.stream)
 	}
 }

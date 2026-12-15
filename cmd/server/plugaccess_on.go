@@ -15,10 +15,12 @@ import (
 
 	accessapp "zweb-server/internal/application/access"
 	agentapp "zweb-server/internal/application/agent"
+	controlapp "zweb-server/internal/application/control"
 	deviceapp "zweb-server/internal/application/device"
 	eventapp "zweb-server/internal/application/event"
 	eventingestapp "zweb-server/internal/application/eventingest"
 	eventsubapp "zweb-server/internal/application/eventsub"
+	playbackapp "zweb-server/internal/application/playback"
 	pluginaccessapp "zweb-server/internal/application/pluginaccess"
 	previewapp "zweb-server/internal/application/preview"
 	"zweb-server/internal/config"
@@ -107,7 +109,7 @@ func (a *pluginPreviewAdapter) Stop(ctx context.Context, instanceID string, devi
 
 // registerPluginAccess 装配「插件与代理接入」能力（切片 H）。
 // 由 plugaccess 编译开关决定是否编入；核心不编入时由 plugaccess_off.go 提供空实现。
-func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer *token.Issuer, deviceSvc *deviceapp.Service, accessSvc *accessapp.Service, previewSvc *previewapp.Service, eventSvc *eventapp.Service) {
+func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer *token.Issuer, deviceSvc *deviceapp.Service, accessSvc *accessapp.Service, previewSvc *previewapp.Service, eventSvc *eventapp.Service, playbackSvc *playbackapp.Service, controlSvc *controlapp.Service) {
 	httpiface.PluginAccess = true
 
 	// 接入口令优先取 config.yaml 的 agent.token（部署配置集中一处）；为空再回退环境变量。
@@ -144,6 +146,9 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 
 	// 插件通道预览：经插件取流（RTP/PS 推 ZMS 或 RTSP URL 回退）。
 	previewSvc.SetPluginStreamer(&pluginPreviewAdapter{repo: repo, devices: deviceRepo, factory: factory})
+
+	// 插件协议设备侧回放与云台/预置位（经插件 IPC 调用，RTP/PS 推 ZMS 或 RTSP URL 回退）。
+	wirePluginOps(playbackSvc, controlSvc, repo, deviceRepo, factory)
 
 	svc := agentapp.NewService(repo, agentcall.New(), agentToken)
 	h := handler.NewAgentHandler(svc)

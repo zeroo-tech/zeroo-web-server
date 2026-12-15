@@ -106,12 +106,22 @@ type ONVIFOps interface {
 	DeletePresetTour(ctx context.Context, deviceID int64, profileToken, trackID string) error
 }
 
+// PluginOps 插件协议控制能力（cmd/server 经插件 IPC 适配注入；不注入时返回不支持）。
+type PluginOps interface {
+	PTZ(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, direction string, speed int) error
+	ListPresets(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey string) ([]Preset, error)
+	SetPreset(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey string, presetNo int, name string) (*Preset, error)
+	GotoPreset(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, presetID string) error
+	RemovePreset(ctx context.Context, instanceID string, deviceID int64, deviceUID, channelKey, presetID string) error
+}
+
 // Service 云台/预置位应用服务。
 type Service struct {
 	channels channel.Repository
 	devices  device.Repository
 	gb       GBOps
 	onvif    ONVIFOps
+	plugin   PluginOps
 	drivers  map[string]driver
 }
 
@@ -120,8 +130,14 @@ func NewService(channels channel.Repository, devices device.Repository, gb GBOps
 	s.drivers = map[string]driver{
 		device.ProtocolGB28181: gbDriver{s: s},
 		device.ProtocolONVIF:   onvifDriver{s: s},
+		device.ProtocolPlugin:  pluginDriver{s: s},
 	}
 	return s
+}
+
+// SetPluginOps 注入插件协议控制能力（仅 plugaccess 编译时由 main 注入）。
+func (s *Service) SetPluginOps(ops PluginOps) {
+	s.plugin = ops
 }
 
 // dispatch 按绑定协议取驱动；无对应驱动时返回 missing（不同方法的不支持错误不同）。

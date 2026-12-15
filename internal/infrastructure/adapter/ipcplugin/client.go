@@ -108,6 +108,164 @@ func (c *client) DisableEventSubscription(ctx context.Context, deviceUID, subscr
 	}, nil)
 }
 
+// RecordQuery 设备侧录像检索。插件契约时间用 Unix 秒，平台统一用毫秒，此处互转。
+func (c *client) RecordQuery(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64) ([]port.IPCRecord, error) {
+	var out struct {
+		Records []struct {
+			Name      string `json:"name"`
+			StartTime int64  `json:"startTime"`
+			EndTime   int64  `json:"endTime"`
+			Size      int64  `json:"size"`
+		} `json:"records"`
+	}
+	body := map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"stream":     stream,
+		"start_time": startMs / 1000,
+		"end_time":   endMs / 1000,
+	}
+	if err := c.post(ctx, "/v1/record/query", body, &out); err != nil {
+		return nil, err
+	}
+	recs := make([]port.IPCRecord, 0, len(out.Records))
+	for _, r := range out.Records {
+		recs = append(recs, port.IPCRecord{
+			Name:      r.Name,
+			StartMs:   r.StartTime * 1000,
+			EndMs:     r.EndTime * 1000,
+			SizeBytes: r.Size,
+		})
+	}
+	return recs, nil
+}
+
+// StartPlayback 起播设备侧回放：push 非空时下发 rtp 参数让插件推 RTP/PS；
+// 否则插件返回 RTSP URL 由 ZMS 拉流。
+func (c *client) StartPlayback(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64, push *port.IPCPushParams) (*port.IPCStreamSource, error) {
+	body := map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"stream":     stream,
+		"start_time": startMs / 1000,
+		"end_time":   endMs / 1000,
+	}
+	if push != nil {
+		body["rtp"] = push
+	}
+	var out port.IPCStreamSource
+	if err := c.post(ctx, "/v1/playback/start", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *client) StopPlayback(ctx context.Context, deviceUID, channelID, stream string) error {
+	return c.post(ctx, "/v1/playback/stop", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"stream":     stream,
+	}, nil)
+}
+
+func (c *client) PlaybackControl(ctx context.Context, deviceUID, channelID, stream, command string, value int) error {
+	return c.post(ctx, "/v1/playback/control", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"stream":     stream,
+		"command":    command,
+		"value":      value,
+	}, nil)
+}
+
+func (c *client) DownloadPlayback(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64, fileName string) (*port.IPCDownloadTask, error) {
+	body := map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"stream":     stream,
+		"start_time": startMs / 1000,
+		"end_time":   endMs / 1000,
+		"file_name":  fileName,
+	}
+	var out port.IPCDownloadTask
+	if err := c.post(ctx, "/v1/playback/download/start", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *client) DownloadStatus(ctx context.Context, deviceUID, jobID string) (*port.IPCDownloadTask, error) {
+	var out port.IPCDownloadTask
+	if err := c.post(ctx, "/v1/playback/download/status", map[string]any{
+		"device_uid": deviceUID,
+		"job_id":     jobID,
+	}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *client) StopDownload(ctx context.Context, deviceUID, jobID string) error {
+	return c.post(ctx, "/v1/playback/download/stop", map[string]any{
+		"device_uid": deviceUID,
+		"job_id":     jobID,
+	}, nil)
+}
+
+// PTZ 云台控制：插件沿用 live 接口的 direction + h/v/z 速度口径。
+func (c *client) PTZ(ctx context.Context, deviceUID, channelID, direction string, speed int) error {
+	if speed <= 0 {
+		speed = 4
+	}
+	return c.post(ctx, "/v1/ptz", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"direction":  direction,
+		"h":          speed,
+		"v":          speed,
+		"z":          speed,
+		"stop":       strings.EqualFold(strings.TrimSpace(direction), "stop"),
+	}, nil)
+}
+
+func (c *client) ListPresets(ctx context.Context, deviceUID, channelID string) ([]port.IPCPreset, error) {
+	var out struct {
+		Presets []port.IPCPreset `json:"presets"`
+	}
+	if err := c.post(ctx, "/v1/preset/list", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+	}, &out); err != nil {
+		return nil, err
+	}
+	return out.Presets, nil
+}
+
+func (c *client) SavePreset(ctx context.Context, deviceUID, channelID string, index int, name string) error {
+	return c.post(ctx, "/v1/preset/set", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"index":      index,
+		"name":       name,
+	}, nil)
+}
+
+func (c *client) GotoPreset(ctx context.Context, deviceUID, channelID string, index int) error {
+	return c.post(ctx, "/v1/preset/goto", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"index":      index,
+	}, nil)
+}
+
+func (c *client) DeletePreset(ctx context.Context, deviceUID, channelID string, index int) error {
+	return c.post(ctx, "/v1/preset/delete", map[string]any{
+		"device_uid": deviceUID,
+		"channel_id": channelID,
+		"index":      index,
+	}, nil)
+}
+
 // post 发送 JSON 请求并解包 {code,message,data} 信封。
 func (c *client) post(ctx context.Context, path string, body any, out any) error {
 	if c.base == "" {

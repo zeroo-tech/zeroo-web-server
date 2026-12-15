@@ -312,7 +312,7 @@ func main() {
 	r := httpiface.NewRouter(authHandler, deviceHandler, channelHandler, dictHandler, accessHandler, eventHandler, gbConfigHandler, mediaHandler, previewHandler, recordHandler, infraHandler, catalogHandler, gbCodeHandler, mapConfigHandler, userHandler, roleHandler, accessTokenHandler, clientHandler, issuer)
 
 	// 插件接入（切片 H）：受 plugaccess 编译开关门控，核心不含该源码时为空实现。
-	registerPluginAccess(r, db, cfg, issuer, deviceSvc, accessSvc, previewSvc, eventSvc)
+	registerPluginAccess(r, db, cfg, issuer, deviceSvc, accessSvc, previewSvc, eventSvc, playbackSvc, controlSvc)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
 	log.Printf("zws-web-base 启动于 %s", addr)

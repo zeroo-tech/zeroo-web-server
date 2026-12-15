@@ -42,6 +42,11 @@ func (f *fakeZMS) CloseRTP(context.Context, string, int, string, string, string)
 func (f *fakeZMS) CloseStream(context.Context, string, int, string, string, string) error {
 	return nil
 }
+func (f *fakeZMS) AddStreamProxy(_ context.Context, _ string, _ int, _ string, _ string, stream, _ string) (string, error) {
+	f.added = append(f.added, stream)
+	f.statsFor = stream
+	return "key-" + stream, nil
+}
 func (f *fakeZMS) AddReplayProxy(_ context.Context, _ string, _ int, _ string, _ string, stream, _ string, fromMs, toMs int64) (string, error) {
 	f.added = append(f.added, stream)
 	f.rangeFrom, f.rangeTo = fromMs, toMs

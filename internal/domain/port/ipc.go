@@ -39,6 +39,31 @@ type IPCStreamSource struct {
 	RTSPURL   string `json:"rtspUrl"`
 }
 
+// IPCRecord 插件返回的一条设备录像片段（时间为 epoch 毫秒）。
+type IPCRecord struct {
+	Name      string `json:"name"`
+	StartMs   int64  `json:"startMs"`
+	EndMs     int64  `json:"endMs"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
+// IPCPreset 插件侧的预置位。
+type IPCPreset struct {
+	ID    string `json:"id"`
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+}
+
+// IPCDownloadTask 插件侧录像下载任务状态。
+type IPCDownloadTask struct {
+	JobID    string `json:"jobId"`
+	State    string `json:"state"` // running | done | failed | stopped
+	Progress int    `json:"progress"`
+	FilePath string `json:"filePath"`
+	Size     int64  `json:"size"`
+	Error    string `json:"error"`
+}
+
 // IPCClient 与单个插件实例通信的端口（JSON-over-HTTP，经 agent 反代）。
 type IPCClient interface {
 	Login(ctx context.Context, deviceUID string, params map[string]any) (*IPCDeviceInfo, error)
@@ -53,6 +78,32 @@ type IPCClient interface {
 	// 由插件自行发布事件；返回插件侧订阅标识。术语统一为「事件订阅」（非布防）。
 	EnableEventSubscription(ctx context.Context, req EventSubscriptionRequest) (string, error)
 	DisableEventSubscription(ctx context.Context, deviceUID, subscriptionID string) error
+
+	// RecordQuery 设备侧录像检索（时间用 epoch 毫秒）。
+	RecordQuery(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64) ([]IPCRecord, error)
+	// StartPlayback 起播设备侧回放：push 非空时插件推 RTP/PS 到 ZMS；否则插件返回 RTSP URL。
+	StartPlayback(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64, push *IPCPushParams) (*IPCStreamSource, error)
+	// StopPlayback 停止该通道当前回放（幂等）。
+	StopPlayback(ctx context.Context, deviceUID, channelID, stream string) error
+	// PlaybackControl 回放控制：pause / resume / speed（value 为倍速）/ seek（value 为绝对时间 epoch 毫秒）。
+	PlaybackControl(ctx context.Context, deviceUID, channelID, stream, command string, value int) error
+	// DownloadPlayback 发起录像下载任务（插件侧后台下载到本地文件）。
+	DownloadPlayback(ctx context.Context, deviceUID, channelID, stream string, startMs, endMs int64, fileName string) (*IPCDownloadTask, error)
+	// DownloadStatus 查询下载任务进度。
+	DownloadStatus(ctx context.Context, deviceUID, jobID string) (*IPCDownloadTask, error)
+	// StopDownload 停止下载任务。
+	StopDownload(ctx context.Context, deviceUID, jobID string) error
+
+	// PTZ 云台控制；direction=stop 时停止当前动作。speed 取 1~7。
+	PTZ(ctx context.Context, deviceUID, channelID, direction string, speed int) error
+	// ListPresets 预置位列表。
+	ListPresets(ctx context.Context, deviceUID, channelID string) ([]IPCPreset, error)
+	// SavePreset 保存/覆盖预置位（index 从 1 开始）。
+	SavePreset(ctx context.Context, deviceUID, channelID string, index int, name string) error
+	// GotoPreset 调用预置位。
+	GotoPreset(ctx context.Context, deviceUID, channelID string, index int) error
+	// DeletePreset 删除预置位。
+	DeletePreset(ctx context.Context, deviceUID, channelID string, index int) error
 }
 
 // EventSubscriptionChannel 事件订阅涉及的通道。
