@@ -63,7 +63,25 @@ func TestRegionHelpers(t *testing.T) {
 	if CenterOfRegion("340203") != "34020300" {
 		t.Fatalf("center 340203")
 	}
-	if RegionNode("340203") != "34020300002160000000" {
-		t.Fatalf("region node = %s", RegionNode("340203"))
+	if RegionNode("340203", "00", "0") != "34020300002160000000" {
+		t.Fatalf("region node = %s", RegionNode("340203", "00", "0"))
+	}
+}
+
+func TestDicts(t *testing.T) {
+	if !ValidIndustry("00") || ValidIndustry("15") {
+		t.Fatalf("industry dict check failed")
+	}
+	if !ValidNetwork("0") || !ValidNetwork("9") || ValidNetwork("A") {
+		t.Fatalf("network dict check failed")
+	}
+	if !ValidDeviceType("131") || !ValidDeviceType("143") || ValidDeviceType("144") || ValidDeviceType("200") {
+		t.Fatalf("device type dict check failed")
+	}
+	if !ValidPlatformType("200") || !ValidPlatformType("211") || ValidPlatformType("212") || ValidPlatformType("215") {
+		t.Fatalf("platform type dict check failed")
+	}
+	if TypeName("215") != "业务分组" || TypeName("132") != "网络摄像机（IPC）" {
+		t.Fatalf("type name failed")
 	}
 }

@@ -101,6 +101,9 @@ type Repository interface {
 	UpdateGroup(g *Group) error
 	DeleteGroupsByIDs(ids []int64) error
 	CollectGroupDescendantIDs(id int64) ([]int64, error)
+	// GBCodeInUse 20 位国标编码是否已被占用（平台 / 分组 / 设备 / 通道 / 区划映射统一查重）；
+	// excludeGroupID > 0 时排除该分组自身（分组修改场景）。
+	GBCodeInUse(code string, excludeGroupID int64) (bool, error)
 
 	// --- 目录挂载（regionID/groupID 恰传一个；targetType=device）---
 	Mount(regionID, groupID *int64, targetType string, targetIDs []int64, now string) error

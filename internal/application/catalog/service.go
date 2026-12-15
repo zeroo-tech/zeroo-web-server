@@ -15,15 +15,21 @@ import (
 )
 
 var (
-	ErrCodeRequired   = errors.New("请输入编码")
-	ErrNameRequired   = errors.New("请输入名称")
-	ErrCodeExists     = errors.New("编码已存在")
-	ErrRegionNotFound = errors.New("行政区划不存在")
-	ErrGroupNotFound  = errors.New("业务分组不存在")
-	ErrNoDevices      = errors.New("请选择设备")
-	ErrDeviceNotFound = errors.New("所选设备不存在")
-	ErrMoveCycle         = errors.New("不能移动到自身或其下级")
-	ErrRegionMoveParent  = errors.New("区划节点只支持同父级内调整排序，不支持跨级移动")
+	ErrCodeRequired     = errors.New("请输入编码")
+	ErrNameRequired     = errors.New("请输入名称")
+	ErrCodeExists       = errors.New("编码已存在")
+	ErrRegionNotFound   = errors.New("行政区划不存在")
+	ErrGroupNotFound    = errors.New("业务分组不存在")
+	ErrNoDevices        = errors.New("请选择设备")
+	ErrDeviceNotFound   = errors.New("所选设备不存在")
+	ErrMoveCycle        = errors.New("不能移动到自身或其下级")
+	ErrRegionMoveParent = errors.New("区划节点只支持同父级内调整排序，不支持跨级移动")
+	ErrGroupRootType    = errors.New("根分组编码类型必须为 215（业务分组）")
+	ErrGroupChildType   = errors.New("子分组编码类型必须为 216（虚拟组织）")
+	ErrGroupDictInvalid = errors.New("国标节点编码的行业编码（9-10 位）或网络标识（第 14 位）不在国标字典内")
+	ErrGroupRootMissing = errors.New("分组必须归属一个 215 业务分组根节点")
+	ErrGroupCannotMount = errors.New("业务分组根节点（215）不能直接挂载设备，请在其下的虚拟组织（216）节点挂载")
+	ErrGBCodeExists     = errors.New("国标编码已存在")
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -31,13 +37,17 @@ const timeLayout = "2006-01-02 15:04:05"
 // Service 目录与归属应用服务。
 type Service struct {
 	repo domcatalog.Repository
-	gb   domaingb.Repository // 可空：用于读平台国标编号（编码前缀）与自动挂载开关
+	gb   domaingb.Repository  // 可空：用于读平台国标编号（编码前缀）与自动挂载开关
+	seq  gbcode.SeqRepository // 可空：分组编码序号分配（装配层注入；空则回退时间戳取模）
 	now  func() time.Time
 }
 
 func NewService(repo domcatalog.Repository, gb domaingb.Repository) *Service {
 	return &Service{repo: repo, gb: gb, now: time.Now}
 }
+
+// SetSeqRepository 注入国标编码序号仓储（分组自动编码按前缀顺序取号，R8）。
+func (s *Service) SetSeqRepository(seq gbcode.SeqRepository) { s.seq = seq }
 
 // NodeInput 树节点新增/编辑入参。
 type NodeInput struct {
@@ -262,6 +272,7 @@ func (s *Service) CreateGroup(in NodeInput) (*domcatalog.Group, error) {
 	if err != nil {
 		return nil, err
 	}
+	root := in.ParentID == nil
 	if in.ParentID != nil {
 		p, err := s.repo.GetGroup(*in.ParentID)
 		if err != nil {
@@ -270,8 +281,11 @@ func (s *Service) CreateGroup(in NodeInput) (*domcatalog.Group, error) {
 		if p == nil {
 			return nil, ErrGroupNotFound
 		}
+		if err := s.checkGroupRoot(p); err != nil {
+			return nil, err
+		}
 	}
-	code, err := s.resolveNewGroupCode(in.Code, in.ParentID == nil)
+	code, err := s.resolveNewGroupCode(in.Code, root)
 	if err != nil {
 		return nil, err
 	}
@@ -301,15 +315,11 @@ func (s *Service) UpdateGroup(id int64, in NodeInput) (*domcatalog.Group, error)
 	// 编码留空或未改动表示保留原国标节点码（历史内部码沿用，不强制整改）。
 	code := strings.TrimSpace(in.Code)
 	if code != "" && code != g.Code {
-		if err := validateGroupCode(code); err != nil {
+		if err := validateGroupCode(code, g.ParentID == nil); err != nil {
 			return nil, err
 		}
-		exist, err := s.repo.GetGroupByCode(code)
-		if err != nil {
+		if err := s.ensureGroupCodeFree(code, id); err != nil {
 			return nil, err
-		}
-		if exist != nil && exist.ID != id {
-			return nil, ErrCodeExists
 		}
 		g.Code = code
 	}
@@ -409,6 +419,14 @@ func (s *Service) MountGroupDevices(groupID int64, deviceIDs []int64) error {
 	if err := s.ensureGroup(groupID); err != nil {
 		return err
 	}
+	// R13：215 业务分组根节点不可直接挂设备，通道只能挂在 216 虚拟组织下。
+	g, err := s.repo.GetGroup(groupID)
+	if err != nil {
+		return err
+	}
+	if g != nil && gbcode.IsBusinessGroup(g.Code) {
+		return ErrGroupCannotMount
+	}
 	return s.mountDevices(nil, &groupID, deviceIDs)
 }
 
@@ -465,6 +483,9 @@ func (s *Service) UpsertMappingByCode(regionCode, gbCode string) error {
 	if len(gbCode) != 20 || !isDigits(gbCode) {
 		return errors.New("对外国标码必须为 20 位数字")
 	}
+	if !gbcode.IsVirtualOrg(gbCode) {
+		return errors.New("对外国标码的类型编码（11-13 位）应为 216（虚拟组织）")
+	}
 	reg, err := s.repo.GetRegionByCode(regionCode)
 	if err != nil {
 		return err
@@ -514,13 +535,56 @@ func (s *Service) validateName(in NodeInput) (string, error) {
 	return name, nil
 }
 
-// validateGroupCode 业务分组编码即 20 位国标节点码（215 业务分组 / 216 虚拟组织）。
-func validateGroupCode(code string) error {
+// validateGroupCode 业务分组编码即 20 位国标节点码：
+// 根节点必须是 215（业务分组），子节点必须是 216（虚拟组织）；行业与网络须在国标字典内（R5/R6）。
+func validateGroupCode(code string, root bool) error {
 	if !gbcode.Valid(code) {
 		return errors.New("国标节点编码必须为 20 位数字")
 	}
-	if !gbcode.IsGroupNode(code) {
-		return errors.New("国标节点编码第 11-13 位须为 215（业务分组）或 216（虚拟组织）")
+	parts, _ := gbcode.Decode(code)
+	if !gbcode.ValidIndustry(parts.Industry) || !gbcode.ValidNetwork(parts.Network) {
+		return ErrGroupDictInvalid
+	}
+	if root {
+		if parts.Type != gbcode.TypeBusiness {
+			return ErrGroupRootType
+		}
+		return nil
+	}
+	if parts.Type != gbcode.TypeVirtualOrg {
+		return ErrGroupChildType
+	}
+	return nil
+}
+
+// checkGroupRoot 沿父链上溯，标准 20 位码的根节点必须是 215 业务分组（R13）。
+// 历史非标准内部码不强行整改（跳过校验）。
+func (s *Service) checkGroupRoot(parent *domcatalog.Group) error {
+	cur := parent
+	for depth := 0; cur != nil && depth < 64; depth++ {
+		if cur.ParentID == nil {
+			if gbcode.Valid(cur.Code) && !gbcode.IsBusinessGroup(cur.Code) {
+				return ErrGroupRootMissing
+			}
+			return nil
+		}
+		next, err := s.repo.GetGroup(*cur.ParentID)
+		if err != nil {
+			return err
+		}
+		cur = next
+	}
+	return nil
+}
+
+// ensureGroupCodeFree 20 位国标编码统一查重：平台 / 分组 / 设备 / 通道 / 区划映射（排除自身 id）。
+func (s *Service) ensureGroupCodeFree(code string, excludeGroupID int64) error {
+	inUse, err := s.repo.GBCodeInUse(code, excludeGroupID)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return ErrGBCodeExists
 	}
 	return nil
 }
@@ -529,31 +593,48 @@ func validateGroupCode(code string) error {
 func (s *Service) resolveNewGroupCode(raw string, root bool) (string, error) {
 	code := strings.TrimSpace(raw)
 	if code != "" {
-		if err := validateGroupCode(code); err != nil {
+		if err := validateGroupCode(code, root); err != nil {
 			return "", err
 		}
-		exist, err := s.repo.GetGroupByCode(code)
-		if err != nil {
+		if err := s.ensureGroupCodeFree(code, 0); err != nil {
 			return "", err
-		}
-		if exist != nil {
-			return "", ErrCodeExists
 		}
 		return code, nil
 	}
 	return s.genGroupCode(root)
 }
 
-// genGroupCode 生成 20 位国标节点码：platformPrefix10 + 类型(215/216) + 网络 0 + 6 位序号。
+// genGroupCode 生成 20 位国标节点码：platformPrefix10 + 类型(215/216) + 平台网络位 + 6 位序号。
+// 前缀 = 中心 8 + 行业 2 + 类型 3 + 网络 1；注入了序号仓储时按前缀顺序取号（R8），否则回退时间戳取模。
 func (s *Service) genGroupCode(root bool) (string, error) {
 	typ := gbcode.TypeVirtualOrg
 	if root {
 		typ = gbcode.TypeBusiness
 	}
 	prefix := s.platformPrefix10()
+	network := s.platformNetwork()
+	if s.seq != nil {
+		for i := 0; i < 16; i++ {
+			n, err := s.seq.NextSeq(prefix + typ + network)
+			if err != nil {
+				return "", err
+			}
+			if n > 999999 {
+				return "", errors.New("该国标编码前缀下的 6 位序号已用尽")
+			}
+			cand := gbcode.New(prefix, typ, network, n)
+			inUse, err := s.repo.GBCodeInUse(cand, 0)
+			if err != nil {
+				return "", err
+			}
+			if !inUse {
+				return cand, nil
+			}
+		}
+	}
 	base := s.now().UnixNano()
 	for i := int64(0); i < 8; i++ {
-		cand := gbcode.New(prefix, typ, "0", (base/1000+i)%1000000)
+		cand := gbcode.New(prefix, typ, network, (base/1000+i)%1000000)
 		exist, err := s.repo.GetGroupByCode(cand)
 		if err != nil {
 			return "", err
@@ -573,6 +654,25 @@ func (s *Service) platformPrefix10() string {
 		}
 	}
 	return "0000000000"
+}
+
+// platformNetwork 平台国标编号的网络标识（第 14 位）；未配置时用 0 兜底。
+func (s *Service) platformNetwork() string {
+	if s.gb != nil {
+		if c, err := s.gb.Get(); err == nil && c != nil && len(c.DeviceID) >= 14 && gbcode.IsDigits(c.DeviceID[:14]) {
+			return c.DeviceID[13:14]
+		}
+	}
+	return "0"
+}
+
+// catalogWithRegion 国标目录中是否包含区划节点（平台配置开关，默认关）。
+func (s *Service) catalogWithRegion() bool {
+	if s.gb == nil {
+		return false
+	}
+	c, err := s.gb.Get()
+	return err == nil && c != nil && c.CatalogWithRegion
 }
 
 // AutoMountEnabled 目录上报自动挂载开关（读国标 SIP 配置）。
@@ -615,7 +715,9 @@ func (s *Service) EnsureMountChannel(civilCode string, channelID int64) error {
 }
 
 // GBCatalogItem 国标目录预览项（对齐 GB/T 28181 目录结构，供级联推送与页面预览）。
-// DeviceID / ParentID 一律是 20 位国标码（对外编号）；区划的原始区划码放在 CivilCode。
+// 默认（catalogWithRegion 关闭）：区划不是目录节点，DeviceID / ParentID 为空，只带 CivilCode（R10）；
+// 通道挂区划时 ParentID = 平台编号、CivilCode = 区划码（R11）。
+// 开启目录带区划后：区划按 R12 派生 20 位虚拟组织节点码（映射可覆盖）。
 type GBCatalogItem struct {
 	DeviceID      string `json:"deviceId"`
 	Name          string `json:"name"`
@@ -629,8 +731,8 @@ type GBCatalogItem struct {
 }
 
 // BuildCatalog 生成当前目录的国标视图：区划 / 业务分组（215/216）/ 区划下挂载的通道。
-// 对外编号（DeviceID / ParentID）一律 20 位国标码：区划优先用 region_code_mapping，
-// 否则按 gbcode.RegionNode 推导；原始区划码只放 CivilCode 字段（不下发到编号里）。
+// 区划默认不派生 20 位码（R10）；开启平台配置「目录带区划」后按 R12 派生，
+// 编码映射可覆盖（映射值类型位应为 216）。
 func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 	regions, err := s.repo.ListAllRegions()
 	if err != nil {
@@ -649,20 +751,28 @@ func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 		return nil, err
 	}
 	platform := s.platformDeviceID()
+	withRegion := s.catalogWithRegion()
+	prefix10 := s.platformPrefix10()
+	industry := prefix10[8:10]
+	network := s.platformNetwork()
 	override := make(map[int64]string, len(mappings))
-	for _, m := range mappings {
-		override[m.RegionID] = m.GBCode
+	if withRegion {
+		for _, m := range mappings {
+			override[m.RegionID] = m.GBCode
+		}
 	}
 	regionByID := make(map[int64]*domcatalog.Region, len(regions))
 	for _, r := range regions {
 		regionByID[r.ID] = r
 	}
 	regionGB := make(map[int64]string, len(regions))
-	for _, r := range regions {
-		if v, ok := override[r.ID]; ok && v != "" {
-			regionGB[r.ID] = v
-		} else {
-			regionGB[r.ID] = gbcode.RegionNode(r.Code)
+	if withRegion {
+		for _, r := range regions {
+			if v, ok := override[r.ID]; ok && v != "" {
+				regionGB[r.ID] = v
+			} else {
+				regionGB[r.ID] = gbcode.RegionNode(r.Code, industry, network)
+			}
 		}
 	}
 	groupByID := make(map[int64]*domcatalog.Group, len(groups))
@@ -685,16 +795,19 @@ func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 
 	out := make([]*GBCatalogItem, 0, len(regions)+len(groups)+len(mounts))
 	for _, r := range regions {
-		parent := platform
-		if r.ParentID != nil {
-			if pc, ok := regionGB[*r.ParentID]; ok {
-				parent = pc
+		item := &GBCatalogItem{
+			Name: r.Name, CivilCode: r.Code, ItemType: "region", RegionID: r.ID,
+		}
+		if withRegion {
+			item.DeviceID = regionGB[r.ID]
+			item.ParentID = platform
+			if r.ParentID != nil {
+				if pc, ok := regionGB[*r.ParentID]; ok {
+					item.ParentID = pc
+				}
 			}
 		}
-		out = append(out, &GBCatalogItem{
-			DeviceID: regionGB[r.ID], Name: r.Name, ParentID: parent, CivilCode: r.Code,
-			ItemType: "region", RegionID: r.ID,
-		})
+		out = append(out, item)
 	}
 	for _, g := range groups {
 		parent := platform
@@ -709,8 +822,14 @@ func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 		})
 	}
 	for _, m := range mounts {
+		parent := platform
+		if withRegion {
+			if pc, ok := regionGB[m.RegionID]; ok {
+				parent = pc
+			}
+		}
 		out = append(out, &GBCatalogItem{
-			DeviceID: m.ChannelGBCode, Name: m.ChannelName, ParentID: regionGB[m.RegionID],
+			DeviceID: m.ChannelGBCode, Name: m.ChannelName, ParentID: parent,
 			CivilCode: regionCodeOf(regionByID, m.RegionID), ItemType: "channel",
 			Parental: 1, RegionID: m.RegionID,
 		})

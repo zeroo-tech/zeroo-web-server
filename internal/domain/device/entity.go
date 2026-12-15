@@ -24,6 +24,7 @@ const (
 // 存储来源（zws_device.storage_kind）：决定回放录像时走哪条链路。
 //   - cloud：平台云端录像（ZCS）——非 NVR 设备默认；NVR 加入云端录制后也切换为 cloud。
 //   - device：设备本地存储（NVR 硬盘等），回放走设备接入协议（GB/ONVIF 设备侧）。
+//
 // 客户端（zplayer）不感知该字段，只认通道+时间，由服务端按通道反查。
 const (
 	StorageCloud  = "cloud"  // 云端存储（ZCS）
@@ -161,4 +162,6 @@ type Repository interface {
 
 	// ListLocations 返回有经纬度的设备（电子地图打点用）。
 	ListLocations() ([]*Location, error)
+	// GBCodeInUse 20 位国标编码是否已被占用（平台 / 分组 / 设备 / 通道 / 区划映射统一查重）。
+	GBCodeInUse(code string) (bool, error)
 }

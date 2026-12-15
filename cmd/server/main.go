@@ -113,7 +113,9 @@ func main() {
 	accessTokenRepo := persistence.NewAccessTokenRepository(db)
 	gbCodeSeqRepo := persistence.NewGBCodeSeqRepository(db)
 	gbConfigSvc := gbconfigapp.NewService(gbCfgRepo)
+	gbConfigSvc.SetRegionProvider(catalogRepo)
 	catalogSvc := catalogapp.NewService(catalogRepo, gbCfgRepo)
+	catalogSvc.SetSeqRepository(gbCodeSeqRepo)
 
 	// GB28181 SIP 服务器（读 zws_gb_sip_config；配置不全则跳过）。
 	var sender accessapp.Sender
@@ -289,6 +291,7 @@ func main() {
 	previewHandler := handler.NewPreviewHandler(previewSvc)
 	recordHandler := handler.NewRecordHandler(recordSvc)
 	catalogHandler := handler.NewCatalogHandler(catalogSvc)
+	gbCodeHandler := handler.NewGBCodeHandler()
 	infraSvc := infraapp.NewService(
 		infraRepo, netprobe.New(), cfg,
 		configfile.New(*cfgPath),
@@ -306,7 +309,7 @@ func main() {
 	controlSvc := controlapp.NewService(channelRepo, deviceRepo, accessSvc, onvifControlAdapter{svc: onvifSvc})
 	clientHandler := handler.NewClientHandler(clientCatalogSvc, previewSvc, controlSvc, recordSvc)
 
-	r := httpiface.NewRouter(authHandler, deviceHandler, channelHandler, dictHandler, accessHandler, eventHandler, gbConfigHandler, mediaHandler, previewHandler, recordHandler, infraHandler, catalogHandler, mapConfigHandler, userHandler, roleHandler, accessTokenHandler, clientHandler, issuer)
+	r := httpiface.NewRouter(authHandler, deviceHandler, channelHandler, dictHandler, accessHandler, eventHandler, gbConfigHandler, mediaHandler, previewHandler, recordHandler, infraHandler, catalogHandler, gbCodeHandler, mapConfigHandler, userHandler, roleHandler, accessTokenHandler, clientHandler, issuer)
 
 	// 插件接入（切片 H）：受 plugaccess 编译开关门控，核心不含该源码时为空实现。
 	registerPluginAccess(r, db, cfg, issuer, deviceSvc, accessSvc, previewSvc, eventSvc)

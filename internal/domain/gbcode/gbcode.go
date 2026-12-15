@@ -111,10 +111,11 @@ func CenterOfRegion(regionCode string) string {
 	return regionCode + strings.Repeat("0", 8-len(regionCode))
 }
 
-// RegionNode 把行政区划码推导为 20 位目录节点编码（216 虚拟组织型，序号全 0）。
-// 标准允许区划节点直接用原始区划码；此函数用于两端需要 20 位节点 ID 的场景。
-func RegionNode(regionCode string) string {
-	return CenterOfRegion(regionCode) + "00" + TypeVirtualOrg + "0" + "000000"
+// RegionNode 按 R12 派生「目录带区划」时的区划虚拟组织节点码（可选开关，默认关闭）：
+// 中心编码 = 区划码右补 0 到 8 位，行业 / 网络 = 平台编号对应位，类型 216，序号 000000。
+// 区划默认不派生 20 位码（R10），仅在开启平台配置 catalogWithRegion 时使用。
+func RegionNode(regionCode, industry, network string) string {
+	return CenterOfRegion(regionCode) + industry + TypeVirtualOrg + network + "000000"
 }
 
 func pad6(n int64) string {

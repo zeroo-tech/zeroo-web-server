@@ -10,18 +10,22 @@ import (
 	"time"
 
 	"zweb-server/internal/domain/device"
+	"zweb-server/internal/domain/gbcode"
 	"zweb-server/internal/domain/port"
 )
 
 var (
-	ErrNameRequired     = errors.New("请输入设备名称")
-	ErrBadProtocol      = errors.New("不支持的接入协议")
-	ErrGBCodeRequired   = errors.New("请输入国标编号")
-	ErrGBCodeExists     = errors.New("国标编号已存在")
-	ErrONVIFAddrInvalid = errors.New("请输入设备 IP")
-	ErrONVIFAddrExists  = errors.New("该 IP:端口 已存在")
-	ErrDeviceNotFound   = errors.New("设备不存在")
-	ErrBadStorageKind   = errors.New("存储类型非法（cloud/device）")
+	ErrNameRequired      = errors.New("请输入设备名称")
+	ErrBadProtocol       = errors.New("不支持的接入协议")
+	ErrGBCodeRequired    = errors.New("请输入国标编号")
+	ErrGBCodeInvalid     = errors.New("国标编号必须为 20 位数字")
+	ErrGBCodeTypeInvalid = errors.New("国标编号类型编码（11-13 位）应为 111–143（设备/通道）")
+	ErrGBCodeDictInvalid = errors.New("国标编号行业编码（9-10 位）或网络标识（第 14 位）不在国标字典内")
+	ErrGBCodeExists      = errors.New("国标编号已存在")
+	ErrONVIFAddrInvalid  = errors.New("请输入设备 IP")
+	ErrONVIFAddrExists   = errors.New("该 IP:端口 已存在")
+	ErrDeviceNotFound    = errors.New("设备不存在")
+	ErrBadStorageKind    = errors.New("存储类型非法（cloud/device）")
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -198,8 +202,15 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*device.Detail, e
 			return nil, ErrGBCodeRequired
 		}
 		gbCode := strings.TrimSpace(in.GB.DeviceID)
-		if len(gbCode) > 20 {
-			return nil, ErrGBCodeRequired
+		if !gbcode.Valid(gbCode) {
+			return nil, ErrGBCodeInvalid
+		}
+		gbParts, _ := gbcode.Decode(gbCode)
+		if !gbcode.ValidDeviceType(gbParts.Type) {
+			return nil, ErrGBCodeTypeInvalid
+		}
+		if !gbcode.ValidIndustry(gbParts.Industry) || !gbcode.ValidNetwork(gbParts.Network) {
+			return nil, ErrGBCodeDictInvalid
 		}
 		exist, err := s.repo.GetDeviceByGBCode(gbCode)
 		if err != nil {
@@ -213,6 +224,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*device.Detail, e
 			return nil, err
 		}
 		if dup != nil {
+			return nil, ErrGBCodeExists
+		}
+		// 全系统唯一：平台 / 分组 / 设备 / 通道 / 区划映射统一查重（R13）。
+		used, err := s.repo.GBCodeInUse(gbCode)
+		if err != nil {
+			return nil, err
+		}
+		if used {
 			return nil, ErrGBCodeExists
 		}
 		d.GBCode = gbCode

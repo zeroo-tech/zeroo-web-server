@@ -445,3 +445,8 @@ func (r *DeviceRepository) CountChannels(deviceID int64) (int, error) {
 	err := r.db.Model(&model.Channel{}).Where("device_id = ?", deviceID).Count(&n).Error
 	return int(n), err
 }
+
+// GBCodeInUse 20 位国标编码统一查重（平台 / 分组 / 设备 / 通道 / 区划映射）。
+func (r *DeviceRepository) GBCodeInUse(code string) (bool, error) {
+	return gbCodeInUse(r.db, code, 0)
+}

@@ -189,6 +189,11 @@ func (r *CatalogRepository) CollectGroupDescendantIDs(id int64) ([]int64, error)
 	return r.collectDescendantIDs("zws_group", id)
 }
 
+// GBCodeInUse 20 位国标编码统一查重（排除当前分组自身）。
+func (r *CatalogRepository) GBCodeInUse(code string, excludeGroupID int64) (bool, error) {
+	return gbCodeInUse(r.db, code, excludeGroupID)
+}
+
 // ---------------- 通用树辅助 ----------------
 
 // listNodesByParent 按上级查询节点，附带「是否有子」与「挂载设备数」（单条 SQL 子查询）。
