@@ -34,7 +34,10 @@ func maybeSpawnLocalAgent(cfg *config.Config, agentToken string) {
 	exe := strings.TrimSpace(cfg.Agent.Exe)
 	if exe == "" {
 		exe = "bin/zws-agent"
-		if runtime.GOOS == "windows" {
+	}
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(exe), ".exe") {
+		// 配置里写不带后缀的路径（bin/agent/zws-agent），Windows 自动补 .exe。
+		if _, err := os.Stat(exe); err != nil {
 			exe += ".exe"
 		}
 	}
