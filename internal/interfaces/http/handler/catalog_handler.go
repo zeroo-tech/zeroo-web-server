@@ -395,7 +395,8 @@ func catalogErrCode(err error) int {
 		errors.Is(err, catalogapp.ErrCodeExists),
 		errors.Is(err, catalogapp.ErrNoDevices),
 		errors.Is(err, catalogapp.ErrDeviceNotFound),
-		errors.Is(err, catalogapp.ErrMoveCycle):
+		errors.Is(err, catalogapp.ErrMoveCycle),
+		errors.Is(err, catalogapp.ErrRegionMoveParent):
 		return http.StatusBadRequest
 	default:
 		return 3000

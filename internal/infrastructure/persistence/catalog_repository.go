@@ -277,6 +277,12 @@ func (r *CatalogRepository) Unmount(regionID, groupID *int64, targetType string,
 	return q.Delete(&model.Catalog{}).Error
 }
 
+// RemoveChannelRegionMounts 清除某通道的全部区划挂载（自动挂载重算前清旧值；分组挂载不动）。
+func (r *CatalogRepository) RemoveChannelRegionMounts(channelID int64) error {
+	return r.db.Where("target_type = ? AND target_id = ? AND region_id IS NOT NULL",
+		catalog.TargetChannel, channelID).Delete(&model.Catalog{}).Error
+}
+
 func (r *CatalogRepository) CountDevicesByIDs(ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil

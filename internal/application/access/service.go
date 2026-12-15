@@ -241,7 +241,8 @@ func (s *Service) OnCatalog(deviceID string, items []gbsip.CatalogItem, incremen
 			_ = s.channels.ReplaceCapabilities(saved.ID, channel.DeriveCapabilities(
 				ops, it.PTZType, d.StorageKind == device.StorageDevice, device.ProtocolGB28181))
 		}
-		if autoMount && ext.CivilCode != "" && s.automount != nil {
+		if autoMount && s.automount != nil {
+			// 空/变化后的区划码也要回调：由自动挂载先清旧挂载再按新值挂（清空则不挂）。
 			_ = s.automount.EnsureMountChannel(ext.CivilCode, saved.ID)
 		}
 	}

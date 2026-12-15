@@ -22,7 +22,8 @@ var (
 	ErrGroupNotFound  = errors.New("业务分组不存在")
 	ErrNoDevices      = errors.New("请选择设备")
 	ErrDeviceNotFound = errors.New("所选设备不存在")
-	ErrMoveCycle      = errors.New("不能移动到自身或其下级")
+	ErrMoveCycle         = errors.New("不能移动到自身或其下级")
+	ErrRegionMoveParent  = errors.New("区划节点只支持同父级内调整排序，不支持跨级移动")
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -101,26 +102,30 @@ func (s *Service) UpdateRegion(id int64, in NodeInput) (*domcatalog.Region, erro
 	if err != nil {
 		return nil, err
 	}
-	// 上级不在此修改（移动节点走 MoveRegion）；编码需与当前上级层级匹配。
-	var parent *domcatalog.Region
-	if reg.ParentID != nil {
-		parent, err = s.repo.GetRegion(*reg.ParentID)
+	// 上级不在此修改（移动节点走 MoveRegion）。
+	// 编码留空或未改动表示保留原区划码（区划码即层级身份，改名/调序不应触发编码校验）。
+	code := strings.TrimSpace(in.Code)
+	if code != "" && code != reg.Code {
+		var parent *domcatalog.Region
+		if reg.ParentID != nil {
+			parent, err = s.repo.GetRegion(*reg.ParentID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		code, err = validateRegionCode(code, parent)
 		if err != nil {
 			return nil, err
 		}
+		exist, err := s.repo.GetRegionByCode(code)
+		if err != nil {
+			return nil, err
+		}
+		if exist != nil && exist.ID != id {
+			return nil, ErrCodeExists
+		}
+		reg.Code = code
 	}
-	code, err := validateRegionCode(strings.TrimSpace(in.Code), parent)
-	if err != nil {
-		return nil, err
-	}
-	exist, err := s.repo.GetRegionByCode(code)
-	if err != nil {
-		return nil, err
-	}
-	if exist != nil && exist.ID != id {
-		return nil, ErrCodeExists
-	}
-	reg.Code = code
 	reg.Name = name
 	reg.Sort = in.Sort
 	reg.UpdateTime = s.now().Format(timeLayout)
@@ -133,7 +138,8 @@ func (s *Service) UpdateRegion(id int64, in NodeInput) (*domcatalog.Region, erro
 	return reg, nil
 }
 
-// MoveRegion 同树内移动区划节点；禁止移到自身或后代下。编码不变（编码即身份）。
+// MoveRegion 区划节点移动：策略只允许同父级内调整排序（跨级移动会让层级编码与上级脱节，
+// 一律拒绝，需人工删除后重建）。禁止移到自身或后代下；编码不变（编码即身份）。
 func (s *Service) MoveRegion(id int64, parentID *int64) (*domcatalog.Region, error) {
 	reg, err := s.repo.GetRegion(id)
 	if err != nil {
@@ -141,6 +147,9 @@ func (s *Service) MoveRegion(id int64, parentID *int64) (*domcatalog.Region, err
 	}
 	if reg == nil {
 		return nil, ErrRegionNotFound
+	}
+	if !sameParentID(reg.ParentID, parentID) {
+		return nil, ErrRegionMoveParent
 	}
 	if err := s.checkRegionMove(id, parentID); err != nil {
 		return nil, err
@@ -151,6 +160,13 @@ func (s *Service) MoveRegion(id int64, parentID *int64) (*domcatalog.Region, err
 		return nil, err
 	}
 	return reg, nil
+}
+
+func sameParentID(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (s *Service) checkRegionMove(id int64, parentID *int64) error {
@@ -572,14 +588,24 @@ func (s *Service) AutoMountEnabled() (bool, error) {
 }
 
 // EnsureMountChannel 按设备上报区划码补齐区划树，并把通道挂到该区划节点（幂等）。
-// 区划码无法识别时返回 nil（保守：只落库不挂载）。
+// 先清掉该通道旧的区划自动挂载再挂新值：civil_code 变化时旧区划挂载随之解除；
+// 区划码为空/无法识别时只解除旧挂载、不挂新值（保守：不猜区划）。
 func (s *Service) EnsureMountChannel(civilCode string, channelID int64) error {
-	code := strings.TrimSpace(civilCode)
-	if code == "" || channelID <= 0 || !gbcode.IsDigits(code) {
+	if channelID <= 0 {
 		return nil
 	}
-	if _, err := s.BuildFromCivilCode(code); err != nil {
-		return nil // 未收录的区划码：跳过挂载
+	code := strings.TrimSpace(civilCode)
+	mountable := code != "" && gbcode.IsDigits(code)
+	if mountable {
+		if _, err := s.BuildFromCivilCode(code); err != nil {
+			mountable = false // 未收录的区划码：跳过挂载
+		}
+	}
+	if err := s.repo.RemoveChannelRegionMounts(channelID); err != nil {
+		return err
+	}
+	if !mountable {
+		return nil
 	}
 	reg, err := s.repo.GetRegionByCode(code)
 	if err != nil || reg == nil {

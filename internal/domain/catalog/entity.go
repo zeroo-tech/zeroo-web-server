@@ -105,6 +105,8 @@ type Repository interface {
 	// --- 目录挂载（regionID/groupID 恰传一个；targetType=device）---
 	Mount(regionID, groupID *int64, targetType string, targetIDs []int64, now string) error
 	Unmount(regionID, groupID *int64, targetType string, targetIDs []int64) error
+	// RemoveChannelRegionMounts 清除某通道的全部区划挂载（自动挂载重算前清旧值；分组挂载不动）。
+	RemoveChannelRegionMounts(channelID int64) error
 	// CountDevicesByIDs 统计给定设备 id 中真实存在的数量（挂载前校验）。
 	CountDevicesByIDs(ids []int64) (int64, error)
 	// CountMountedChannels 统计某维度下（按通道 id 去重）的通道总数 / 在线通道数。
