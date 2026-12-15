@@ -101,6 +101,8 @@ type Repository interface {
 	ListPlans() ([]*Plan, error)
 	UpsertPlan(p *Plan) (*Plan, error) // 按 device_id 幂等
 	SetPlanEnabled(deviceID int64, enabled bool) error
+	// DeletePlanByDevice 删除设备的录像计划及其时段/通道记录（设备删除清理用）。
+	DeletePlanByDevice(deviceID int64) error
 
 	// 时段规则（计划子表）。
 	ReplaceSchedules(planID int64, schedules []*Schedule) error

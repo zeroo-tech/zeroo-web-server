@@ -277,6 +277,7 @@ func main() {
 
 	deviceSvc := deviceapp.NewService(deviceRepo)
 	deviceSvc.SetGBAllocator(gbCodeAllocatorAdapter{cfg: gbConfigSvc, seq: gbCodeSeqRepo})
+	deviceSvc.SetRecordCleaner(recordSvc)
 	deviceHandler := handler.NewDeviceHandler(deviceSvc)
 	channelHandler := handler.NewChannelHandler(channelapp.NewService(channelRepo))
 	dictHandler := handler.NewDictHandler(dictapp.NewService(dictRepo))

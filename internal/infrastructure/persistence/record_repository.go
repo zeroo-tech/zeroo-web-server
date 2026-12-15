@@ -91,6 +91,26 @@ func (r *RecordRepository) SetPlanEnabled(deviceID int64, enabled bool) error {
 	}).Error
 }
 
+// DeletePlanByDevice 删除设备的录像计划及其时段/通道记录（设备删除清理用）。
+func (r *RecordRepository) DeletePlanByDevice(deviceID int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var planIDs []int64
+		if err := tx.Model(&model.RecordPlan{}).Where("device_id = ?", deviceID).Pluck("id", &planIDs).Error; err != nil {
+			return err
+		}
+		if len(planIDs) == 0 {
+			return nil
+		}
+		if err := tx.Where("plan_id IN ?", planIDs).Delete(&model.RecordSchedule{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("plan_id IN ?", planIDs).Delete(&model.RecordPlanChannel{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id IN ?", planIDs).Delete(&model.RecordPlan{}).Error
+	})
+}
+
 // ===== 时段规则 =====
 
 // ReplaceSchedules 全量替换某计划的时段规则（先删后插）。

@@ -539,6 +539,37 @@ func (s *Service) Disable(ctx context.Context, deviceID int64) error {
 	return s.plans.SetPlanEnabled(deviceID, false)
 }
 
+// CleanDeviceRecordings 设备删除前的录像清理（由设备服务经装配层回调）：
+// 停止该设备各通道的 ZCS 录制任务并释放预览引用 → 删除云端录像片段（物理尽力而为）→ 清空计划/时段/通道记录。
+func (s *Service) CleanDeviceRecordings(ctx context.Context, deviceID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	plan, err := s.plans.GetPlanByDevice(deviceID)
+	if err != nil {
+		return err
+	}
+	if plan != nil {
+		node, _ := s.pickStorageNode()
+		chs, err := s.plans.ListPlanChannels(plan.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range chs {
+			if node != nil && c.ChannelKey != "" {
+				_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
+			}
+			if c.ChannelID > 0 {
+				_ = s.live.StopLive(ctx, c.ChannelID)
+			}
+		}
+	}
+	if _, err := s.PurgeCloud(ctx, deviceID, 0); err != nil {
+		return err
+	}
+	return s.plans.DeletePlanByDevice(deviceID)
+}
+
 // PlanConfig 录像计划配置视图（页面读写）。
 type PlanConfig struct {
 	DeviceID      int64           `json:"deviceId"`

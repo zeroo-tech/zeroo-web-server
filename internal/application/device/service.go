@@ -32,6 +32,11 @@ type GBAllocator interface {
 	NextDeviceGBCode() (string, error)
 }
 
+// RecordCleaner 设备录像清理（设备删除前调用：停录、删云端录像片段与计划；由装配层注入）。
+type RecordCleaner interface {
+	CleanDeviceRecordings(ctx context.Context, deviceID int64) error
+}
+
 // Service 设备应用服务。
 type Service struct {
 	repo        device.Repository
@@ -42,11 +47,16 @@ type Service struct {
 	// 删设备前收集/删成功后清理该设备事件图片（由装配层注入；未注入时不处理）。
 	collectImages func(ctx context.Context, deviceID int64) []string
 	removeImages  func(keys []string)
+	// 删设备前清理录像配置与云端录像（由装配层注入；未注入时不处理）。
+	recordCleaner RecordCleaner
 }
 
 func NewService(repo device.Repository) *Service {
 	return &Service{repo: repo, now: time.Now}
 }
+
+// SetRecordCleaner 注入设备录像清理能力。
+func (s *Service) SetRecordCleaner(c RecordCleaner) { s.recordCleaner = c }
 
 // SetImageCleanup 注入设备事件图片清理钩子：collect 在删设备前收集待删图片 key
 // （设备删除后事件随外键级联，须先收集）；remove 在删除成功后尽力删除对象存储文件。
@@ -331,6 +341,12 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 	if d == nil {
 		return ErrDeviceNotFound
+	}
+	// 录像清理须在设备（及其通道）删除前做：通道随设备级联删除，之后查不到通道。
+	if s.recordCleaner != nil {
+		if err := s.recordCleaner.CleanDeviceRecordings(ctx, id); err != nil {
+			return err
+		}
 	}
 	// 插件设备先释放插件侧登录会话（失败不影响删除：会话随插件重启自然消失）。
 	if s.provisioner != nil {
