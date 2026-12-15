@@ -50,7 +50,7 @@ type AgentConfig struct {
 	Mode    string   `mapstructure:"mode"`
 	Exe     string   `mapstructure:"exe"`
 	Config  string   `mapstructure:"config"`
-	Token   string   `mapstructure:"token"` // 空则用 ZWS_AGENT_TOKEN 环境变量
+	Token   string   `mapstructure:"token"` // 接入口令：优先取此配置，为空回退 ZWS_AGENT_TOKEN 环境变量
 	Args    []string `mapstructure:"args"`
 }
 

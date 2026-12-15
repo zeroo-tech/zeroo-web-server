@@ -110,7 +110,11 @@ func (a *pluginPreviewAdapter) Stop(ctx context.Context, instanceID string, devi
 func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer *token.Issuer, deviceSvc *deviceapp.Service, accessSvc *accessapp.Service, previewSvc *previewapp.Service, eventSvc *eventapp.Service) {
 	httpiface.PluginAccess = true
 
-	agentToken := os.Getenv("ZWS_AGENT_TOKEN")
+	// 接入口令优先取 config.yaml 的 agent.token（部署配置集中一处）；为空再回退环境变量。
+	agentToken := strings.TrimSpace(cfg.Agent.Token)
+	if agentToken == "" {
+		agentToken = strings.TrimSpace(os.Getenv("ZWS_AGENT_TOKEN"))
+	}
 	// 本地托管：server 自动拉起/守护 zws-agent（agent.mode=local，缺省）。
 	maybeSpawnLocalAgent(cfg, agentToken)
 	repo := persistence.NewPluginAccessRepository(db)

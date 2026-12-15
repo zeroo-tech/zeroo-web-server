@@ -419,7 +419,7 @@
 > - **builtin（默认，本地部署）**：插件作为 Go 包编进 `zws-agent`（如海康 `hik-ipc`，`-tags hik` + cgo），agent 启动即在插件声明的本地端口起内嵌 HTTP server，进程内运行，**无独立插件 exe**；线协议、反代、watchdog、注册上报与子进程形态完全一致。
 > - **子进程（远程/第三方）**：`plugin_dir` 放 `plugin.yaml` + `executable`，由 agent exec 拉起监督；同 id 内建优先，目录同 id 条目忽略。
 >
-> **agent 托管方式**（`config.yaml` 的 `agent.mode`，仅 plugaccess 构建生效）：`local`（缺省）——zws-server 启动时自动拉起并守护 `zws-agent` 子进程（Windows Job 对象 / Linux Pdeathsig 保证随 server 退出回收），日常只有一个后端入口；`remote`——agent 外部单独部署；`off`——不启用。server 以 `-platform-url/-token` 注入派生 agent，token 与 `ZWS_AGENT_TOKEN` 同源。
+> **agent 托管方式**（`config.yaml` 的 `agent.mode`，仅 plugaccess 构建生效）：`local`（缺省）——zws-server 启动时自动拉起并守护 `zws-agent` 子进程（Windows Job 对象 / Linux Pdeathsig 保证随 server 退出回收），日常只有一个后端入口；`remote`——agent 外部单独部署；`off`——不启用。server 以 `-platform-url/-enroll-token` 注入派生 agent；接入口令优先取 `config.yaml` 的 `agent.token`，为空回退环境变量 `ZWS_AGENT_TOKEN`（两者都空为开发模式不校验）。
 >
 > **可选编译（商业化）**：本切片平台侧全部实现置于 `//go:build plugaccess`。核心不含该源码时 `go build ./...` 仍通过，仅缺「代理 / 插件管理」与「插件接入」能力（`protocol=plugin` 不可选、`/agents` 不可见、MQTT 事件消费者不启动）。插件包本身另行用 `hik && cgo` 隔离（SDK 缺失时 stub 占位，`go build ./...` 无 tag 仍绿）。
 >
