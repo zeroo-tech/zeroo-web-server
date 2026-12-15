@@ -45,11 +45,11 @@
         </el-form-item>
         <el-form-item label="自动按区划挂载">
           <el-switch v-model="form.autoMountCatalog" />
-          <span class="field-hint">设备上报目录时，按通道上报的区划码自动补齐区划树并挂载（即时生效，保存后无需重启）</span>
+          <span class="field-hint">管「通道归属」：设备上报目录时，用通道自带的区划码自动建区划节点并把通道挂上去；关闭则需在区划页手工挂载（即时生效，不用重启）</span>
         </el-form-item>
         <el-form-item label="目录带区划">
           <el-switch v-model="form.catalogWithRegion" />
-          <span class="field-hint">默认关：区划只作挂载组织，不作为国标目录节点；开启后区划按 216 虚拟组织码派生进目录（中心=区划码补 8 位、行业/网络取平台、序号 000000）</span>
+          <span class="field-hint">管「对外目录」：开启后区划按 216 虚拟组织码成为目录节点（区划码补 8 位 + 平台行业/网络 + 000000），通道上级编号指向区划；关闭（默认）时区划只显示在「区划码」列，通道上级编号 = 平台编号</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="saving" @click="save">保存</el-button>
