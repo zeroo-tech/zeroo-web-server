@@ -39,3 +39,7 @@ Thumbs.db
 
 # 私有片段仓（本地 git clone，闭源，不入库）
 /closed/
+
+# 内部文档（本地保留，不入库）
+/docs/zeroo-web-server设计契约.md
+/docs/zeroo-web-server设计评审-*.md

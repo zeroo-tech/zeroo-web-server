@@ -165,20 +165,20 @@ zeroo-web-server（本仓：接入调度、设备通道、目录归属、事件�
 
 ## 媒体管理
 
-只做媒体节点的纳管和活动会话排障，流媒体能力都在 ZMS。
+只做媒体节点的纳管和活动会话排障，流媒体能力都在 ZMF。
 
 ### 媒体节点 `/mediaServer`
 
-前端 `views/mediaServer/index.vue`；后端 `handler/media_handler.go`、`application/media`；表 `media_server`。
+前端 `views/mediaServer/index.vue`；后端 `handler/media_handler.go`、`application/media`；表 `node`（统一节点表，本页取 `type IN (media, all)`）。
 
-ZMS 通过启动 hook 注册、心跳保活自动入库，页面只负责改名、看状态、删离线节点。
+ZMF 通过统一启动 hook 注册、心跳保活自动入库，页面只负责改名、看状态、删离线节点。
 
-- 列：名称（可改）、IP、HTTP / RTSP / RTMP 端口、状态、最近心跳、版本。
+- 列：名称（可改）、节点标识（`ip_serverId`）、类型（流媒体 / 流媒体+存储）、IP、HTTP / RTSP / RTMP 端口、状态、最近心跳、版本。
 - 删除只能点离线节点，在线置灰，后端也会拒绝。
 - 在线判定：心跳刷新 `online=1`，后台巡检发现 `last_hb` 超过 90 秒就置离线。
 - 不显示 `id`、`secret`、`hook_index` 这类系统字段。
 
-接口：`GET /api/v1/media-servers`、`PUT/DELETE /api/v1/media-servers/:id`。ZMS 侧 hook：`POST /index/hook/on_server_started|keepalive`。
+接口：`GET /api/v1/media-servers`、`PUT/DELETE /api/v1/media-servers/:id`。ZMF 侧 hook：`POST /index/hook/on_node_started|keepalive`（旧 `on_server_started|keepalive` 兼容）。
 
 ### 媒体会话 `/mediaSession`
 
@@ -193,7 +193,7 @@ ZMS 通过启动 hook 注册、心跳保活自动入库，页面只负责改名�
 
 ## 存储管理
 
-录像从配置、录制到检索清理的完整流程。真正落盘和回放由 ZCS 做。
+录像从配置、录制到检索清理的完整流程。真正落盘和回放由 ZMF 的存储能力做。
 
 ### 基础设施 `/infra`
 
@@ -212,14 +212,14 @@ ZMS 通过启动 hook 注册、心跳保活自动入库，页面只负责改名�
 
 ### 存储节点 `/storageNode`
 
-前端 `views/storageNode/index.vue`；后端 `handler/media_handler.go`、`application/media`；表 `storage_node`。
+前端 `views/storageNode/index.vue`；后端 `handler/media_handler.go`、`application/media`；表 `node`（统一节点表，本页取 `type IN (storage, all)`）。
 
-ZCS 自注册后在这里看。
+ZMF 自注册后在这里看，和媒体节点是同一张表按类型拆的两个视图。
 
-- 列：名称（弹性列，可改）、IP、HTTP 端口、回放 RTSP 端口、容量（已用/总 GB）、槽位（空闲/总）、状态、最近心跳、版本、操作。
+- 列：名称（弹性列，可改）、节点标识、类型（存储 / 流媒体+存储）、IP、HTTP 端口、回放 RTSP 端口、容量（已用/总 GB）、槽位（空闲/总）、状态、最近心跳、版本、操作。
 - 删除只对离线节点开放，删节点时连带删掉它名下的云端录像片段记录。
 
-接口：`GET /api/v1/storage-nodes`、`PUT/DELETE /api/v1/storage-nodes/:id`。ZCS 侧 hook：`POST /index/hook/on_storage_started|keepalive`。
+接口：`GET /api/v1/storage-nodes`、`PUT/DELETE /api/v1/storage-nodes/:id`。ZMF 侧 hook：`POST /index/hook/on_node_started|keepalive`（旧 `on_storage_started|keepalive` 兼容）。
 
 ### 录制计划 `/recordPlan`
 
@@ -386,10 +386,10 @@ frontend/src/
 | 设备接入 | `device_handler.go`、`channel_handler.go` | `device`、`channel`、`access`、`onvif`、`eventsub` | device / access_binding / channel / *_ext / stream_profile |
 | 国标配置 | `gbconfig_handler.go` | `gbconfig` | gb_sip_config |
 | 插件管理 | `agent_handler.go` | `agent`、`pluginaccess` | agent / plugin |
-| 媒体节点 | `media_handler.go` | `media` | media_server |
+| 媒体节点 | `media_handler.go` | `media` | node |
 | 媒体会话 | `preview_handler.go` | `preview` | 内存会话 |
 | 基础设施 | `infra_handler.go` | `infra` | object_store_config / mqtt_config / config.yaml |
-| 存储节点 | `media_handler.go` | `media` | storage_node |
+| 存储节点 | `media_handler.go` | `media` | node |
 | 录制计划 | `record_handler.go` | `record`、`playback` | record_plan / record_plan_channel |
 | 云端录像 | `record_handler.go` | `record`、`playback` | cloud_record |
 | 行政区划 | `catalog_handler.go` | `catalog` | region / catalog / region_code_mapping |
