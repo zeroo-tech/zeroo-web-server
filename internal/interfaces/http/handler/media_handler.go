@@ -109,7 +109,8 @@ func (h *MediaHandler) DeleteStorageNode(c *gin.Context) {
 	response.OK(c, gin.H{"message": "已删除"})
 }
 
-// Hook POST /index/hook/:event  节点自注册/心跳（ZMS/ZCS 调用，无需鉴权）。
+// Hook POST /index/hook/:event  节点自注册/心跳（ZMF 调用，无需鉴权）。
+// 新统一事件 on_node_started/on_node_keepalive；旧 on_server_*/on_storage_* 兼容映射。
 func (h *MediaHandler) Hook(c *gin.Context) {
 	event := c.Param("event")
 	var p mediaapp.HookPayload
@@ -119,10 +120,12 @@ func (h *MediaHandler) Hook(c *gin.Context) {
 		return
 	}
 	switch event {
+	case "on_node_started", "on_node_keepalive":
+		_, _ = h.svc.IngestNode(&p, "")
 	case "on_server_started", "on_server_keepalive":
-		_, _ = h.svc.IngestMediaServer(&p)
+		_, _ = h.svc.IngestNode(&p, "media")
 	case "on_storage_started", "on_storage_keepalive":
-		_, _ = h.svc.IngestStorageNode(&p)
+		_, _ = h.svc.IngestNode(&p, "storage")
 	}
 	// 其余事件（on_stream_changed 等）后续批次处理，先应答 200。
 	// 注：录像封口回调 on_record_object / on_record_ps 在 router 中已提前分派给录制处理器。

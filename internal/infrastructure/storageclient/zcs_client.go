@@ -1,5 +1,6 @@
-// Package storageclient 存储节点（ZCS）WebAPI 客户端。实现 application/record.StorageClient。
-// 控制面统一 GET /index/api/zcs_server/* 带 secret；返回 {code,msg,data}，code==0 成功。
+// Package storageclient 存储节点（ZMF 存储接口）客户端。实现 application/record.StorageClient。
+// 控制面统一 GET /index/api/storage/record/* 带 secret；返回 {code,msg,data}，code==0 成功。
+// 只负责录制任务与片段查询/删除；云端回放源开关在 mediaclient（流媒体接口 /index/api/playback/*）。
 package storageclient
 
 import (
@@ -16,7 +17,7 @@ import (
 	domainrecord "zweb-server/internal/domain/record"
 )
 
-// ZCSClient 调用 ZCS 的 `/index/api/zcs_server/*` 控制平面。
+// ZCSClient 调用 ZMF 的 `/index/api/storage/record/*` 控制平面。
 type ZCSClient struct {
 	http *http.Client
 }
@@ -69,7 +70,7 @@ func (c *ZCSClient) RecordStart(ctx context.Context, ip string, httpPort int, se
 	if pullURL != "" {
 		q.Set("url", pullURL)
 	}
-	_, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/start", q)
+	_, err := c.call(ctx, ip, httpPort, secret, "storage/record/start", q)
 	return err
 }
 
@@ -77,7 +78,7 @@ func (c *ZCSClient) RecordStart(ctx context.Context, ip string, httpPort int, se
 func (c *ZCSClient) RecordStop(ctx context.Context, ip string, httpPort int, secret, channel string) error {
 	q := url.Values{}
 	q.Set("channel", channel)
-	_, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/stop", q)
+	_, err := c.call(ctx, ip, httpPort, secret, "storage/record/stop", q)
 	return err
 }
 
@@ -91,7 +92,7 @@ type ZCSTask struct {
 
 // RecordList 列出 ZCS 当前所有录制任务。
 func (c *ZCSClient) RecordList(ctx context.Context, ip string, httpPort int, secret string) ([]ZCSTask, error) {
-	r, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/list", url.Values{})
+	r, err := c.call(ctx, ip, httpPort, secret, "storage/record/list", url.Values{})
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +128,7 @@ func (c *ZCSClient) RecordDelete(ctx context.Context, ip string, httpPort int, s
 	}
 	q := url.Values{}
 	q.Set("slots", strings.Join(parts, ","))
-	r, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/delete", q)
+	r, err := c.call(ctx, ip, httpPort, secret, "storage/record/delete", q)
 	if err != nil {
 		return 0, err
 	}
@@ -153,7 +154,7 @@ func (c *ZCSClient) RecordDeleteObjects(ctx context.Context, ip string, httpPort
 	}
 	q := url.Values{}
 	q.Set("objects", strings.Join(parts, ","))
-	r, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/delete", q)
+	r, err := c.call(ctx, ip, httpPort, secret, "storage/record/delete", q)
 	if err != nil {
 		return 0, err
 	}
@@ -187,7 +188,7 @@ func (c *ZCSClient) RecordQuery(ctx context.Context, ip string, httpPort int, se
 	}
 	q.Set("start", strconv.FormatInt(fromMs, 10))
 	q.Set("end", strconv.FormatInt(toMs, 10))
-	r, err := c.call(ctx, ip, httpPort, secret, "zcs_server/record/query", q)
+	r, err := c.call(ctx, ip, httpPort, secret, "storage/record/query", q)
 	if err != nil {
 		return nil, err
 	}
@@ -216,54 +217,4 @@ func (c *ZCSClient) RecordQuery(ctx context.Context, ip string, httpPort int, se
 		})
 	}
 	return out, nil
-}
-
-// PlaybackStart 打开 ZCS 回放 VOD 源（同一 stream 幂等），返回可用的 app/stream。
-// 新 ZCS 下 HTTP-FLV 必须“源已打开”才能出流，直接 GET 会 404，故回放前必须先调用本接口。
-// 优先按对象 id 定位（object>0 时）；否则回退按槽号。object 不受槽位复用影响，回放的是“这一段”。
-// startMs 为段内相对起播毫秒。
-func (c *ZCSClient) PlaybackStart(ctx context.Context, ip string, httpPort int, secret, channel string, slot uint32, objectID int64, startMs int64) (app, stream string, err error) {
-	q := url.Values{}
-	if channel != "" {
-		q.Set("channel", channel)
-	}
-	if objectID > 0 {
-		q.Set("object", strconv.FormatInt(objectID, 10))
-	} else {
-		q.Set("slot", strconv.FormatUint(uint64(slot), 10))
-	}
-	q.Set("app", "playback")
-	q.Set("start", strconv.FormatInt(startMs, 10))
-	r, err := c.call(ctx, ip, httpPort, secret, "zcs_server/playback/start", q)
-	if err != nil {
-		return "", "", err
-	}
-	var data struct {
-		App    string `json:"app"`
-		Stream string `json:"stream"`
-		Format int    `json:"format"`
-		Hls    string `json:"hls"`
-	}
-	if len(r.Data) > 0 {
-		if err := json.Unmarshal(r.Data, &data); err != nil {
-			return "", "", err
-		}
-	}
-	if data.Format == 3 && data.Hls != "" {
-		// fMP4 走 HLS，不经 HTTP-FLV；本平台只录 PS，正常不会到这里。
-		return "", "", fmt.Errorf("该录像为 fMP4，仅支持 HLS 回放")
-	}
-	if data.App == "" || data.Stream == "" {
-		return "", "", fmt.Errorf("ZCS 未返回回放流（源未就绪）")
-	}
-	return data.App, data.Stream, nil
-}
-
-// PlaybackStop 关闭 ZCS 回放 VOD 源，释放该 app/stream 占用的源（不关闭会泄漏源）。
-func (c *ZCSClient) PlaybackStop(ctx context.Context, ip string, httpPort int, secret, app, stream string) error {
-	q := url.Values{}
-	q.Set("app", app)
-	q.Set("stream", stream)
-	_, err := c.call(ctx, ip, httpPort, secret, "zcs_server/playback/stop", q)
-	return err
 }

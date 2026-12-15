@@ -12,137 +12,73 @@ import (
 
 const nodeTimeLayout = "2006-01-02 15:04:05"
 
-// MediaRepository 媒体/存储节点仓储（GORM）。
+// MediaRepository ZMF 统一节点仓储（zws_node，媒体/存储合一）。
 type MediaRepository struct {
 	db *gorm.DB
 }
 
 func NewMediaRepository(db *gorm.DB) *MediaRepository { return &MediaRepository{db: db} }
 
-// ===== 媒体节点 =====
-
-func (r *MediaRepository) UpsertMediaServer(m *media.MediaServer) (*media.MediaServer, error) {
+// UpsertNode 按 node_id 自注册/刷新节点：已存在则刷新运行态字段，保留用户改过的 name。
+func (r *MediaRepository) UpsertNode(n *media.Node) (*media.Node, error) {
 	now := time.Now().Format(nodeTimeLayout)
-	var existing model.MediaServer
-	err := r.db.Where("media_server_id = ?", m.MediaServerID).First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		mm := &model.MediaServer{
-			MediaServerID: m.MediaServerID, Name: m.Name,
-			IP: m.IP, HookIP: m.HookIP, Secret: m.Secret,
-			HTTPPort: m.HTTPPort, HTTPSSLPort: m.HTTPSSLPort,
-			RTSPPort: m.RTSPPort, RTSPSSLPort: m.RTSPSSLPort,
-			RTMPPort: m.RTMPPort, RTMPSSLPort: m.RTMPSSLPort,
-			SRTPort: m.SRTPort, WebRTCPortMin: m.WebRTCPortMin, WebRTCPortMax: m.WebRTCPortMax,
-			EnableRTSP: m.EnableRTSP, EnableRTMP: m.EnableRTMP, EnableHLS: m.EnableHLS,
-			EnableSRT: m.EnableSRT, EnableWebRTC: m.EnableWebRTC,
-			Version: m.Version, Online: true, LastHB: m.LastHB,
-			CreateTime: now, UpdateTime: now,
-		}
-		if err := r.db.Create(mm).Error; err != nil {
-			return nil, err
-		}
-		return mediaModelToDomain(mm), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	// 已存在：刷新运行字段，保留用户改过的 name。
-	if err := r.db.Model(&model.MediaServer{}).Where("id = ?", existing.ID).Updates(map[string]any{
-		"ip": m.IP, "hook_ip": m.HookIP, "secret": m.Secret,
-		"http_port": m.HTTPPort, "http_ssl_port": m.HTTPSSLPort,
-		"rtsp_port": m.RTSPPort, "rtsp_ssl_port": m.RTSPSSLPort,
-		"rtmp_port": m.RTMPPort, "rtmp_ssl_port": m.RTMPSSLPort,
-		"srt_port": m.SRTPort, "webrtc_port_min": m.WebRTCPortMin, "webrtc_port_max": m.WebRTCPortMax,
-		"enable_rtsp": m.EnableRTSP, "enable_rtmp": m.EnableRTMP, "enable_hls": m.EnableHLS,
-		"enable_srt": m.EnableSRT, "enable_webrtc": m.EnableWebRTC,
-		"version": m.Version, "online": true, "last_hb": m.LastHB, "update_time": now,
-	}).Error; err != nil {
-		return nil, err
-	}
-	return r.GetMediaServer(existing.ID)
-}
-
-func (r *MediaRepository) GetMediaServer(id int64) (*media.MediaServer, error) {
-	var m model.MediaServer
-	if err := r.db.First(&m, id).Error; err != nil {
-		return nil, err
-	}
-	return mediaModelToDomain(&m), nil
-}
-
-func (r *MediaRepository) ListMediaServers() ([]*media.MediaServer, error) {
-	var rows []model.MediaServer
-	if err := r.db.Order("id asc").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]*media.MediaServer, 0, len(rows))
-	for i := range rows {
-		out = append(out, mediaModelToDomain(&rows[i]))
-	}
-	return out, nil
-}
-
-func (r *MediaRepository) RenameMediaServer(id int64, name string) error {
-	return r.db.Model(&model.MediaServer{}).Where("id = ?", id).Updates(map[string]any{
-		"name": name, "update_time": time.Now().Format(nodeTimeLayout),
-	}).Error
-}
-
-func (r *MediaRepository) DeleteMediaServer(id int64) (bool, error) {
-	// 条件删除：online=0 才删，堵住"先查离线→心跳刷回在线→误删"的竞态窗口。
-	tx := r.db.Where("id = ? AND online = ?", id, false).Delete(&model.MediaServer{})
-	return tx.RowsAffected > 0, tx.Error
-}
-
-// ===== 存储节点 =====
-
-func (r *MediaRepository) UpsertStorageNode(n *media.StorageNode) (*media.StorageNode, error) {
-	now := time.Now().Format(nodeTimeLayout)
-	var existing model.StorageNode
+	var existing model.Node
 	err := r.db.Where("node_id = ?", n.NodeID).First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		nm := &model.StorageNode{
-			NodeID: n.NodeID, Name: n.Name, IP: n.IP, HookIP: n.HookIP, Secret: n.Secret,
-			HTTPPort: n.HTTPPort, RTSPPort: n.RTSPPort,
+		mn := &model.Node{
+			NodeID: n.NodeID, ServerID: n.ServerID, Type: n.Type, Mode: n.Mode, Name: n.Name,
+			IP: n.IP, HookIP: n.HookIP, Secret: n.Secret,
+			HTTPPort: n.HTTPPort, HTTPSSLPort: n.HTTPSSLPort,
+			RTSPPort: n.RTSPPort, RTSPSSLPort: n.RTSPSSLPort,
+			RTMPPort: n.RTMPPort, RTMPSSLPort: n.RTMPSSLPort,
+			SRTPort: n.SRTPort, WebRTCPortMin: n.WebRTCPortMin, WebRTCPortMax: n.WebRTCPortMax,
+			EnableRTSP: n.EnableRTSP, EnableRTMP: n.EnableRTMP, EnableHLS: n.EnableHLS,
+			EnableSRT: n.EnableSRT, EnableWebRTC: n.EnableWebRTC,
 			CapacityGB: n.CapacityGB, UsedGB: n.UsedGB, Slots: n.Slots, FreeSlots: n.FreeSlots,
-			PlaybackApp: n.PlaybackApp, Version: n.Version, Online: true, LastHB: n.LastHB,
+			Streams: n.Streams, Readers: n.Readers, RecordTasks: n.RecordTasks,
+			Version: n.Version, Online: true, LastHB: n.LastHB,
 			CreateTime: now, UpdateTime: now,
 		}
-		if err := r.db.Create(nm).Error; err != nil {
+		if err := r.db.Create(mn).Error; err != nil {
 			return nil, err
 		}
-		return storageModelToDomain(nm), nil
+		return nodeModelToDomain(mn), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := r.db.Model(&model.StorageNode{}).Where("id = ?", existing.ID).Updates(map[string]any{
+	if err := r.db.Model(&model.Node{}).Where("id = ?", existing.ID).Updates(map[string]any{
+		"server_id": n.ServerID, "type": n.Type, "mode": n.Mode,
 		"ip": n.IP, "hook_ip": n.HookIP, "secret": n.Secret,
-		"http_port": n.HTTPPort, "rtsp_port": n.RTSPPort,
-		"capacity_gb": n.CapacityGB, "used_gb": n.UsedGB,
-		"slots": n.Slots, "free_slots": n.FreeSlots,
-		"playback_app": n.PlaybackApp, "version": n.Version,
-		"online": true, "last_hb": n.LastHB, "update_time": now,
+		"http_port": n.HTTPPort, "http_ssl_port": n.HTTPSSLPort,
+		"rtsp_port": n.RTSPPort, "rtsp_ssl_port": n.RTSPSSLPort,
+		"rtmp_port": n.RTMPPort, "rtmp_ssl_port": n.RTMPSSLPort,
+		"srt_port": n.SRTPort, "webrtc_port_min": n.WebRTCPortMin, "webrtc_port_max": n.WebRTCPortMax,
+		"enable_rtsp": n.EnableRTSP, "enable_rtmp": n.EnableRTMP, "enable_hls": n.EnableHLS,
+		"enable_srt": n.EnableSRT, "enable_webrtc": n.EnableWebRTC,
+		"capacity_gb": n.CapacityGB, "used_gb": n.UsedGB, "slots": n.Slots, "free_slots": n.FreeSlots,
+		"streams": n.Streams, "readers": n.Readers, "record_tasks": n.RecordTasks,
+		"version": n.Version, "online": true, "last_hb": n.LastHB, "update_time": now,
 	}).Error; err != nil {
 		return nil, err
 	}
-	return r.GetStorageNode(existing.ID)
+	return r.GetNode(existing.ID)
 }
 
-func (r *MediaRepository) GetStorageNode(id int64) (*media.StorageNode, error) {
-	var m model.StorageNode
+func (r *MediaRepository) GetNode(id int64) (*media.Node, error) {
+	var m model.Node
 	if err := r.db.First(&m, id).Error; err != nil {
 		return nil, err
 	}
-	return storageModelToDomain(&m), nil
+	return nodeModelToDomain(&m), nil
 }
 
-// GetStorageNodeByNodeID 按节点标识取节点；不存在返回 (nil, nil)。
-func (r *MediaRepository) GetStorageNodeByNodeID(nodeID string) (*media.StorageNode, error) {
+// GetNodeByNodeID 按节点标识（<ip>_<server_id>）取节点；不存在返回 (nil, nil)。
+func (r *MediaRepository) GetNodeByNodeID(nodeID string) (*media.Node, error) {
 	if nodeID == "" {
 		return nil, nil
 	}
-	var m model.StorageNode
+	var m model.Node
 	err := r.db.Where("node_id = ?", nodeID).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -150,45 +86,60 @@ func (r *MediaRepository) GetStorageNodeByNodeID(nodeID string) (*media.StorageN
 	if err != nil {
 		return nil, err
 	}
-	return storageModelToDomain(&m), nil
+	return nodeModelToDomain(&m), nil
 }
 
-func (r *MediaRepository) ListStorageNodes() ([]*media.StorageNode, error) {
-	var rows []model.StorageNode
-	if err := r.db.Order("id asc").Find(&rows).Error; err != nil {
+// ListNodes 按角色过滤：media→type IN (media,all)；storage→type IN (storage,all)；空→全部。
+func (r *MediaRepository) ListNodes(role string) ([]*media.Node, error) {
+	q := r.db.Order("id asc")
+	switch media.NormalizeNodeType(role) {
+	case media.NodeTypeMedia:
+		q = q.Where("type IN ?", []string{media.NodeTypeMedia, media.NodeTypeAll})
+	case media.NodeTypeStorage:
+		q = q.Where("type IN ?", []string{media.NodeTypeStorage, media.NodeTypeAll})
+	default:
+		if role != "" && media.NormalizeNodeType(role) == "" {
+			// 未知角色按字面匹配，避免静默返回全部。
+			q = q.Where("type = ?", role)
+		}
+	}
+	var rows []model.Node
+	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]*media.StorageNode, 0, len(rows))
+	out := make([]*media.Node, 0, len(rows))
 	for i := range rows {
-		out = append(out, storageModelToDomain(&rows[i]))
+		out = append(out, nodeModelToDomain(&rows[i]))
 	}
 	return out, nil
 }
 
-func (r *MediaRepository) RenameStorageNode(id int64, name string) error {
-	return r.db.Model(&model.StorageNode{}).Where("id = ?", id).Updates(map[string]any{
+func (r *MediaRepository) RenameNode(id int64, name string) error {
+	return r.db.Model(&model.Node{}).Where("id = ?", id).Updates(map[string]any{
 		"name": name, "update_time": time.Now().Format(nodeTimeLayout),
 	}).Error
 }
 
-// DeleteStorageNode 条件删除离线存储节点，并连带删除该节点名下云端录像片段记录。
+// DeleteNode 条件删除离线节点；节点带存储能力时连带删除其名下云端录像片段记录。
 // 片段表 storage_node_id 存节点标识（<ip>_<server_id>），按 node_id 精确匹配。
-func (r *MediaRepository) DeleteStorageNode(id int64) (bool, error) {
+func (r *MediaRepository) DeleteNode(id int64) (bool, error) {
 	deleted := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		var n model.StorageNode
+		var n model.Node
 		if err := tx.First(&n, id).Error; err != nil {
 			return err
 		}
-		res := tx.Where("id = ? AND online = ?", id, false).Delete(&model.StorageNode{})
+		res := tx.Where("id = ? AND online = ?", id, false).Delete(&model.Node{})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
 			return nil // 在线节点：不删（服务层按在线拒绝返回）
 		}
-		if err := tx.Where("storage_node_id = ?", n.NodeID).Delete(&model.CloudRecord{}).Error; err != nil {
-			return err
+		if n.Type == media.NodeTypeStorage || n.Type == media.NodeTypeAll {
+			if err := tx.Where("storage_node_id = ?", n.NodeID).Delete(&model.CloudRecord{}).Error; err != nil {
+				return err
+			}
 		}
 		deleted = true
 		return nil
@@ -198,43 +149,28 @@ func (r *MediaRepository) DeleteStorageNode(id int64) (bool, error) {
 
 func (r *MediaRepository) SweepNodesOffline(cutoffMS int64) (int64, error) {
 	now := time.Now().Format(nodeTimeLayout)
-	tx := r.db.Model(&model.MediaServer{}).
+	tx := r.db.Model(&model.Node{}).
 		Where("online = ? AND last_hb < ?", true, cutoffMS).
 		Updates(map[string]any{"online": false, "update_time": now})
 	if tx.Error != nil {
 		return 0, tx.Error
 	}
-	n := tx.RowsAffected
-	tx = r.db.Model(&model.StorageNode{}).
-		Where("online = ? AND last_hb < ?", true, cutoffMS).
-		Updates(map[string]any{"online": false, "update_time": now})
-	if tx.Error != nil {
-		return n, tx.Error
-	}
-	return n + tx.RowsAffected, nil
+	return tx.RowsAffected, nil
 }
 
-// ===== 映射 =====
-
-func mediaModelToDomain(m *model.MediaServer) *media.MediaServer {
-	return &media.MediaServer{
-		ID: m.ID, MediaServerID: m.MediaServerID, Name: m.Name, IP: m.IP, HookIP: m.HookIP, Secret: m.Secret,
-		HTTPPort: m.HTTPPort, HTTPSSLPort: m.HTTPSSLPort, RTSPPort: m.RTSPPort, RTSPSSLPort: m.RTSPSSLPort,
-		RTMPPort: m.RTMPPort, RTMPSSLPort: m.RTMPSSLPort, SRTPort: m.SRTPort,
-		WebRTCPortMin: m.WebRTCPortMin, WebRTCPortMax: m.WebRTCPortMax,
+func nodeModelToDomain(m *model.Node) *media.Node {
+	return &media.Node{
+		ID: m.ID, NodeID: m.NodeID, ServerID: m.ServerID, Type: m.Type, Mode: m.Mode,
+		Name: m.Name, IP: m.IP, HookIP: m.HookIP, Secret: m.Secret,
+		HTTPPort: m.HTTPPort, HTTPSSLPort: m.HTTPSSLPort,
+		RTSPPort: m.RTSPPort, RTSPSSLPort: m.RTSPSSLPort,
+		RTMPPort: m.RTMPPort, RTMPSSLPort: m.RTMPSSLPort,
+		SRTPort: m.SRTPort, WebRTCPortMin: m.WebRTCPortMin, WebRTCPortMax: m.WebRTCPortMax,
 		EnableRTSP: m.EnableRTSP, EnableRTMP: m.EnableRTMP, EnableHLS: m.EnableHLS,
 		EnableSRT: m.EnableSRT, EnableWebRTC: m.EnableWebRTC,
-		Version: m.Version, Online: m.Online, LastHB: m.LastHB,
-		CreateTime: m.CreateTime, UpdateTime: m.UpdateTime,
-	}
-}
-
-func storageModelToDomain(m *model.StorageNode) *media.StorageNode {
-	return &media.StorageNode{
-		ID: m.ID, NodeID: m.NodeID, Name: m.Name, IP: m.IP, HookIP: m.HookIP, Secret: m.Secret,
-		HTTPPort: m.HTTPPort, RTSPPort: m.RTSPPort,
 		CapacityGB: m.CapacityGB, UsedGB: m.UsedGB, Slots: m.Slots, FreeSlots: m.FreeSlots,
-		PlaybackApp: m.PlaybackApp, Version: m.Version, Online: m.Online, LastHB: m.LastHB,
+		Streams: m.Streams, Readers: m.Readers, RecordTasks: m.RecordTasks,
+		Version: m.Version, Online: m.Online, LastHB: m.LastHB,
 		CreateTime: m.CreateTime, UpdateTime: m.UpdateTime,
 	}
 }

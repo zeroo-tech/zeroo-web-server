@@ -13,10 +13,19 @@ import (
 
 type fakeMediaRepo struct {
 	domainmedia.Repository
-	nodes []*domainmedia.MediaServer
+	nodes []*domainmedia.Node
 }
 
-func (f fakeMediaRepo) ListMediaServers() ([]*domainmedia.MediaServer, error) { return f.nodes, nil }
+func (f fakeMediaRepo) ListNodes(role string) ([]*domainmedia.Node, error) {
+	out := make([]*domainmedia.Node, 0, len(f.nodes))
+	for _, n := range f.nodes {
+		if role == domainmedia.NodeTypeMedia && !n.SupportsLive() {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
 
 type fakeZMS struct {
 	added     []string
@@ -69,7 +78,7 @@ func newTestService(t *testing.T) (*Service, *fakeZMS, *fakeONVIFPlaybacker) {
 	t.Helper()
 	zms := &fakeZMS{}
 	pb := &fakeONVIFPlaybacker{}
-	repo := fakeMediaRepo{nodes: []*domainmedia.MediaServer{{ID: 1, IP: "127.0.0.1", HTTPPort: 8080, RTSPPort: 554, Online: true}}}
+	repo := fakeMediaRepo{nodes: []*domainmedia.Node{{ID: 1, Type: domainmedia.NodeTypeMedia, IP: "127.0.0.1", HTTPPort: 8080, RTSPPort: 554, Online: true}}}
 	svc := NewService(repo, zms)
 	svc.SetONVIFPlaybacker(pb)
 	return svc, zms, pb
@@ -160,7 +169,7 @@ func TestONVIFWaitStreamTimeout(t *testing.T) {
 	svc, zms, _ := newTestService(t)
 	zms.statsFor = "other"
 	start := time.Now()
-	err := svc.waitStream(context.Background(), domainmedia.MediaServer{IP: "127.0.0.1", HTTPPort: 8080},
+	err := svc.waitStream(context.Background(), domainmedia.Node{IP: "127.0.0.1", HTTPPort: 8080},
 		"DEV7_CH9_playback", 300*time.Millisecond)
 	if err == nil {
 		t.Fatal("want timeout error")

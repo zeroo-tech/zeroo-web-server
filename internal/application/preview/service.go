@@ -141,7 +141,7 @@ type SessionInfo struct {
 }
 
 type session struct {
-	node     domainmedia.MediaServer
+	node     domainmedia.Node
 	app      string
 	stream   string
 	protocol string
@@ -470,7 +470,7 @@ func (s *Service) inspect(ctx context.Context) {
 
 	// 汇总所有在线媒体节点的流运行态（多节点：按会话所属节点取各自统计）。
 	statsByNode := make(map[int64]map[string]domainmedia.StreamStat)
-	nodes, nerr := s.nodes.ListMediaServers()
+	nodes, nerr := s.nodes.ListNodes(domainmedia.NodeTypeMedia)
 	if nerr != nil {
 		log.Printf("[preview] 巡检查询媒体节点列表失败（跳过本轮判定）: %v", nerr)
 		return
@@ -593,7 +593,7 @@ func (s *Service) triggerHeal(stream string) {
 func (s *Service) maybeSwitchNode(sess *session, fails int) bool {
 	needSwitch := fails >= nodeSwitchFails
 	if !needSwitch {
-		if n, err := s.nodes.GetMediaServer(sess.node.ID); err != nil || n == nil || !n.Online || n.HTTPPort <= 0 {
+		if n, err := s.nodes.GetNode(sess.node.ID); err != nil || n == nil || !n.Online || !n.SupportsLive() || n.HTTPPort <= 0 {
 			needSwitch = true
 		}
 	}
@@ -820,7 +820,7 @@ func pluginRole(role string) string {
 
 // startPlugin 起一路插件流：优先让插件 SDK 私有协议取流并推 RTP/PS 到 ZMS 收流口；
 // 插件回退 rtsp_url 时由 ZMS 拉流代理接管。两种方式的播放地址相同。
-func (s *Service) startPlugin(ctx context.Context, node domainmedia.MediaServer, stream, instanceID, extID, channelKey, role string, sess *session) error {
+func (s *Service) startPlugin(ctx context.Context, node domainmedia.Node, stream, instanceID, extID, channelKey, role string, sess *session) error {
 	// 清理同名残留（上次未正常回收的 RTP 收流槽/流），避免插件推流到旧槽位。
 	_ = s.media.CloseRTP(ctx, node.IP, node.HTTPPort, node.Secret, liveApp, stream)
 	_ = s.media.CloseStream(ctx, node.IP, node.HTTPPort, node.Secret, liveApp, stream)
@@ -855,7 +855,7 @@ func (s *Service) startPlugin(ctx context.Context, node domainmedia.MediaServer,
 }
 
 // startGB GB28181 取流：清理同名残留 → 开 RTP → SIP INVITE。
-func (s *Service) startGB(ctx context.Context, node domainmedia.MediaServer, binding *device.Binding, ch *channel.Channel, app, stream string) error {
+func (s *Service) startGB(ctx context.Context, node domainmedia.Node, binding *device.Binding, ch *channel.Channel, app, stream string) error {
 	// 先清理同名残留（历史 BYE 未落地/设备仍往旧端口推流时，避免“僵尸流”占位导致无关键帧）。
 	_ = s.media.CloseRTP(ctx, node.IP, node.HTTPPort, node.Secret, app, stream)
 	_ = s.media.CloseStream(ctx, node.IP, node.HTTPPort, node.Secret, app, stream)
@@ -927,7 +927,7 @@ func (s *Service) closeSession(sess *session) {
 	log.Printf("[preview] 回收会话：stream=%s proto=%s", sess.stream, sess.protocol)
 }
 
-func (s *Service) closeRemote(ctx context.Context, node domainmedia.MediaServer, proto, stream, proxyKey string) error {
+func (s *Service) closeRemote(ctx context.Context, node domainmedia.Node, proto, stream, proxyKey string) error {
 	switch proto {
 	case device.ProtocolGB28181:
 		if s.inviter != nil {
@@ -1077,7 +1077,7 @@ func (s *Service) HasSession(channelID int64) bool {
 // AliveStreams 返回当前在 ZMS 上有数据的 live 流名集合（录制看护器判断源流存活用）。
 // 多节点：汇总全部在线媒体节点的统计（流可能落在任意节点）。
 func (s *Service) AliveStreams(ctx context.Context) (map[string]bool, error) {
-	nodes, err := s.nodes.ListMediaServers()
+	nodes, err := s.nodes.ListNodes(domainmedia.NodeTypeMedia)
 	if err != nil {
 		return nil, err
 	}
@@ -1106,33 +1106,33 @@ func (s *Service) AliveStreams(ctx context.Context) (map[string]bool, error) {
 }
 
 // pickNode 选一台在线媒体节点（用于不绑定流的回收/兜底场景）。
-func (s *Service) pickNode() (*domainmedia.MediaServer, error) {
+func (s *Service) pickNode() (*domainmedia.Node, error) {
 	return s.pickNodeFor("", 0)
 }
 
-// pickNodeFor 选在线媒体节点（负载均衡 + 亲和）：
-//   - 以本进程活动会话数最少者优先；
+// pickNodeFor 选在线流媒体节点（最小连接数 + 亲和）：
+//   - 以节点负载（心跳上报流数与本进程活动会话数取大者）最小者优先；
 //   - 并列时按 (stream, 节点 id) 哈希打散，同一路流稳定落在同一节点；
-//   - 节点必须在线且 HTTP 端口有效；excludeID>0 时尽量避开（自愈换节点用）。
-func (s *Service) pickNodeFor(stream string, excludeID int64) (*domainmedia.MediaServer, error) {
-	nodes, err := s.nodes.ListMediaServers()
+//   - 节点必须在线、具备流媒体能力（media/all）且 HTTP 端口有效；excludeID>0 时尽量避开（自愈换节点用）。
+func (s *Service) pickNodeFor(stream string, excludeID int64) (*domainmedia.Node, error) {
+	nodes, err := s.nodes.ListNodes(domainmedia.NodeTypeMedia)
 	if err != nil {
 		return nil, err
 	}
-	load := make(map[int64]int, len(nodes))
+	sessions := make(map[int64]int, len(nodes))
 	s.mu.Lock()
 	for _, sess := range s.sessions {
-		load[sess.node.ID]++
+		sessions[sess.node.ID]++
 	}
 	s.mu.Unlock()
-	cand := make([]*domainmedia.MediaServer, 0, len(nodes))
+	cand := make([]*domainmedia.Node, 0, len(nodes))
 	for _, n := range nodes {
-		if n != nil && n.Online && n.HTTPPort > 0 {
+		if n != nil && n.Online && n.SupportsLive() && n.HTTPPort > 0 {
 			cand = append(cand, n)
 		}
 	}
 	if excludeID > 0 && len(cand) > 1 {
-		rest := make([]*domainmedia.MediaServer, 0, len(cand))
+		rest := make([]*domainmedia.Node, 0, len(cand))
 		for _, n := range cand {
 			if n.ID != excludeID {
 				rest = append(rest, n)
@@ -1146,12 +1146,21 @@ func (s *Service) pickNodeFor(stream string, excludeID int64) (*domainmedia.Medi
 		return nil, ErrNoMediaNode
 	}
 	sort.SliceStable(cand, func(i, j int) bool {
-		if li, lj := load[cand[i].ID], load[cand[j].ID]; li != lj {
+		if li, lj := nodeLoad(cand[i], sessions[cand[i].ID]), nodeLoad(cand[j], sessions[cand[j].ID]); li != lj {
 			return li < lj
 		}
 		return nodeHash(stream, cand[i].ID) < nodeHash(stream, cand[j].ID)
 	})
 	return cand[0], nil
+}
+
+// nodeLoad 节点连接负载：心跳上报的当前流数与本进程会话数取大者，
+// 兼顾多控制面实例（心跳流数为全量）与单实例刚起播尚未心跳的短暂空窗。
+func nodeLoad(n *domainmedia.Node, localSessions int) int {
+	if n != nil && n.Streams > localSessions {
+		return n.Streams
+	}
+	return localSessions
 }
 
 func nodeHash(stream string, nodeID int64) uint64 {
@@ -1183,6 +1192,6 @@ func liveStreamRole(dev *device.Device, ch *channel.Channel, role string) string
 }
 
 // playURLs 直播地址由 playurl 统一生成（ZMS：flv/ws/hls/rtsp/whep）。
-func playURLs(node domainmedia.MediaServer, app, stream string) map[string]string {
+func playURLs(node domainmedia.Node, app, stream string) map[string]string {
 	return playurl.LiveURLs(playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort}, app, stream)
 }

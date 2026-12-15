@@ -1,9 +1,13 @@
 package model
 
-// MediaServer 媒体节点（zws_media_server，ZMS 通过 hook 自注册）。
-type MediaServer struct {
+// Node 媒体/存储统一节点（zws_node，ZMF 通过 hook 自注册）。
+// node_id = <ip>_<server_id>；type 区分 media/storage/all。
+type Node struct {
 	ID            int64  `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	MediaServerID string `gorm:"column:media_server_id;size:64;uniqueIndex:uk_media_server_id" json:"mediaServerId"`
+	NodeID        string `gorm:"column:node_id;size:128;uniqueIndex:uk_node_id" json:"nodeId"`
+	ServerID      string `gorm:"column:server_id;size:64" json:"serverId"`
+	Type          string `gorm:"column:type;size:16;index:idx_node_type" json:"type"`
+	Mode          string `gorm:"column:mode;size:32" json:"mode"`
 	Name          string `gorm:"column:name;size:128" json:"name"`
 	IP            string `gorm:"column:ip;size:64" json:"ip"`
 	HookIP        string `gorm:"column:hook_ip;size:64" json:"hookIp"`
@@ -22,35 +26,18 @@ type MediaServer struct {
 	EnableHLS     bool   `gorm:"column:enable_hls" json:"enableHls"`
 	EnableSRT     bool   `gorm:"column:enable_srt" json:"enableSrt"`
 	EnableWebRTC  bool   `gorm:"column:enable_webrtc" json:"enableWebrtc"`
+	CapacityGB    int64  `gorm:"column:capacity_gb" json:"capacityGb"`
+	UsedGB        int64  `gorm:"column:used_gb" json:"usedGb"`
+	Slots         int    `gorm:"column:slots" json:"slots"`
+	FreeSlots     int    `gorm:"column:free_slots" json:"freeSlots"`
+	Streams       int    `gorm:"column:streams" json:"streams"`
+	Readers       int    `gorm:"column:readers" json:"readers"`
+	RecordTasks   int    `gorm:"column:record_tasks" json:"recordTasks"`
 	Version       string `gorm:"column:version;size:32" json:"version"`
-	Online        bool   `gorm:"column:online" json:"online"`
+	Online        bool   `gorm:"column:online;index:idx_node_online" json:"online"`
 	LastHB        int64  `gorm:"column:last_hb" json:"lastHb"`
 	CreateTime    string `gorm:"column:create_time;size:50" json:"createTime"`
 	UpdateTime    string `gorm:"column:update_time;size:50" json:"updateTime"`
 }
 
-func (MediaServer) TableName() string { return "zws_media_server" }
-
-// StorageNode 存储节点（zws_storage_node，ZCS 通过 hook 自注册）。
-type StorageNode struct {
-	ID          int64  `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	NodeID      string `gorm:"column:node_id;size:128;uniqueIndex:uk_storage_node_id" json:"nodeId"`
-	Name        string `gorm:"column:name;size:128" json:"name"`
-	IP          string `gorm:"column:ip;size:64" json:"ip"`
-	HookIP      string `gorm:"column:hook_ip;size:64" json:"hookIp"`
-	Secret      string `gorm:"column:secret;size:128" json:"-"`
-	HTTPPort    int    `gorm:"column:http_port" json:"httpPort"`
-	RTSPPort    int    `gorm:"column:rtsp_port" json:"rtspPort"`
-	CapacityGB  int64  `gorm:"column:capacity_gb" json:"capacityGb"`
-	UsedGB      int64  `gorm:"column:used_gb" json:"usedGb"`
-	Slots       int    `gorm:"column:slots" json:"slots"`
-	FreeSlots   int    `gorm:"column:free_slots" json:"freeSlots"`
-	PlaybackApp string `gorm:"column:playback_app;size:32" json:"playbackApp"`
-	Version     string `gorm:"column:version;size:32" json:"version"`
-	Online      bool   `gorm:"column:online" json:"online"`
-	LastHB      int64  `gorm:"column:last_hb" json:"lastHb"`
-	CreateTime  string `gorm:"column:create_time;size:50" json:"createTime"`
-	UpdateTime  string `gorm:"column:update_time;size:50" json:"updateTime"`
-}
-
-func (StorageNode) TableName() string { return "zws_storage_node" }
+func (Node) TableName() string { return "zws_node" }

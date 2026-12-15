@@ -243,7 +243,7 @@ func main() {
 
 	// 录制：设备维度连续录制（复用预览取流 → ZCS 拉流落 PS）；看护器周期对齐任务与状态。
 	recordSvc := recordapp.NewService(recordRepo, deviceRepo, channelRepo, mediaRepo,
-		previewLiveAdapter{svc: previewSvc}, newStorageAdapter(storageclient.NewZCSClient()), playbackSvc)
+		previewLiveAdapter{svc: previewSvc}, newStorageAdapter(storageclient.NewZCSClient()), mediaClient, playbackSvc)
 	go func() {
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()

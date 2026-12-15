@@ -173,7 +173,8 @@ type StorageTask struct {
 	Online    bool
 }
 
-// StorageClient ZCS 录制控制面（infrastructure/storageclient 适配）。
+// StorageClient 存储节点录制控制面（infrastructure/storageclient 适配）。
+// 只负责录制任务与片段查询/删除；云端回放源开关属于流媒体控制面（StreamClient）。
 type StorageClient interface {
 	RecordStart(ctx context.Context, ip string, httpPort int, secret, channel, pullURL string) error
 	RecordStop(ctx context.Context, ip string, httpPort int, secret, channel string) error
@@ -184,7 +185,12 @@ type StorageClient interface {
 	RecordDeleteObjects(ctx context.Context, ip string, httpPort int, secret string, objects []int64) (int, error)
 	// RecordQuery 查询某通道 [fromMs, toMs] 内已封口段（对账补录 / 解析对象 id 用）。
 	RecordQuery(ctx context.Context, ip string, httpPort int, secret, channel string, fromMs, toMs int64) ([]StorageSegment, error)
-	// PlaybackStart 打开回放 VOD 源，返回 app/stream（新 ZCS 下 HTTP-FLV 出流前必须先打开）。
+}
+
+// StreamClient 流媒体控制面（infrastructure/mediaclient 适配）：云端回放 VOD 源开关。
+// 与直播共用同一套流媒体接口（/index/api/*）；回放能力按节点 type 判断（storage/all 才有）。
+type StreamClient interface {
+	// PlaybackStart 打开回放 VOD 源，返回 app/stream（HTTP-FLV 出流前必须先打开）。
 	// objectID>0 时按对象定位，否则回退按槽号。
 	PlaybackStart(ctx context.Context, ip string, httpPort int, secret, channel string, slot uint32, objectID int64, startMs int64) (app, stream string, err error)
 	// PlaybackStop 关闭回放 VOD 源，释放该 app/stream 占用的源（不关闭会泄漏源）。
@@ -203,11 +209,12 @@ type StorageSegment struct {
 	SizeBytes int64
 }
 
-// RecordObjectEvent ZCS 封口回调载荷（on_record_object）。
+// RecordObjectEvent ZMF 封口回调载荷（on_record_object）。
 //
-// 新 ZCS 统一发 on_record_object（PS/MP4/fMP4 同一事件），字段为
+// 统一发 on_record_object（PS/MP4/fMP4 同一事件），字段为
 // channel/format/locator/...；本平台只做 PS，format 缺省(0)按 PS 处理，
-// 槽位号从 locator（"slot:<id>"）解析。Slot/FilePath/IP 为兼容旧 on_record_ps。
+// 槽位号从 locator（"slot:<id>"）解析。节点标识：新字段 serverId + ip，
+// 旧字段 mediaServerId 兼容。
 type RecordObjectEvent struct {
 	Channel    string `json:"channel"`
 	Format     int    `json:"format"`
@@ -217,7 +224,9 @@ type RecordObjectEvent struct {
 	DurationMs int64  `json:"durationMs"`
 	FileSize   int64  `json:"fileSize"`
 	Status     int    `json:"status"`
-	NodeID     string `json:"mediaServerId"`
+	// ServerID 统一节点实例标识（新 ZMF）；MediaServerID 旧字段兼容。
+	ServerID      string `json:"serverId"`
+	MediaServerID string `json:"mediaServerId"`
 
 	// 旧 on_record_ps 兼容字段（新 ZCS 不再发送）。
 	Slot     int64  `json:"slot"`
@@ -277,6 +286,7 @@ type Service struct {
 	nodes    domainmedia.Repository
 	live     LiveStreamer
 	store    StorageClient
+	stream   StreamClient
 
 	mu         sync.Mutex // 串行化 enable/disable/reconcile，避免重复下发
 	backfillMu sync.Mutex // 串行化对账补录，避免多轮并发叠加
@@ -299,8 +309,8 @@ type playbackSession struct {
 	stream    string
 }
 
-func NewService(plans domainrecord.Repository, devices device.Repository, channels channel.Repository, nodes domainmedia.Repository, live LiveStreamer, store StorageClient, pb DevicePlayback) *Service {
-	s := &Service{plans: plans, devices: devices, channels: channels, nodes: nodes, live: live, store: store,
+func NewService(plans domainrecord.Repository, devices device.Repository, channels channel.Repository, nodes domainmedia.Repository, live LiveStreamer, store StorageClient, stream StreamClient, pb DevicePlayback) *Service {
+	s := &Service{plans: plans, devices: devices, channels: channels, nodes: nodes, live: live, store: store, stream: stream,
 		playSessions: make(map[int64]playbackSession), nodeFails: make(map[string]int), now: time.Now}
 	s.providers = map[string]SegmentProvider{
 		device.StorageCloud:  cloudProvider{s: s},
@@ -701,7 +711,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	}
 	// 每个存储节点的在录任务：按需拉取一次、循环内复用（分布式部署下列表要按节点各取各的）。
 	runningByNode := make(map[string]map[string]bool)
-	runningFor := func(node *domainmedia.StorageNode) (map[string]bool, bool) {
+	runningFor := func(node *domainmedia.Node) (map[string]bool, bool) {
 		if m, ok := runningByNode[node.NodeID]; ok {
 			return m, true
 		}
@@ -784,7 +794,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 //   - 已记录节点且在线可用 → 原节点（亲和）；
 //   - 未记录节点（旧数据）→ 立即选节点并落库；
 //   - 已记录节点离线/不可用 → 连续失败到阈值才迁到另一节点并落库，未到阈值返回 nil（本轮跳过）。
-func (s *Service) channelRecordNode(c *domainrecord.PlanChannel) *domainmedia.StorageNode {
+func (s *Service) channelRecordNode(c *domainrecord.PlanChannel) *domainmedia.Node {
 	if c.StorageNodeID == "" {
 		n, err := s.pickStorageNodeFor(c.ChannelKey, "")
 		if err != nil {
@@ -795,14 +805,14 @@ func (s *Service) channelRecordNode(c *domainrecord.PlanChannel) *domainmedia.St
 		}
 		return n
 	}
-	if n, err := s.nodes.GetStorageNodeByNodeID(c.StorageNodeID); err == nil && n != nil && n.Online && n.HTTPPort > 0 {
+	if n, err := s.nodes.GetNodeByNodeID(c.StorageNodeID); err == nil && n != nil && n.Online && n.SupportsStorage() && n.HTTPPort > 0 {
 		return n
 	}
 	return s.switchChannelNode(c)
 }
 
 // switchChannelNode 当前节点连续失败到阈值后迁到另一可用存储节点并落库（可用时不换）。
-func (s *Service) switchChannelNode(c *domainrecord.PlanChannel) *domainmedia.StorageNode {
+func (s *Service) switchChannelNode(c *domainrecord.PlanChannel) *domainmedia.Node {
 	if s.noteNodeFailure(c.ChannelKey) < nodeFailThreshold {
 		return nil
 	}
@@ -820,7 +830,7 @@ func (s *Service) switchChannelNode(c *domainrecord.PlanChannel) *domainmedia.St
 }
 
 // failoverChannelNode 节点可达但录制启动/查询失败：记一次失败，达阈值则换节点（下一轮生效）。
-func (s *Service) failoverChannelNode(c *domainrecord.PlanChannel, node *domainmedia.StorageNode) {
+func (s *Service) failoverChannelNode(c *domainrecord.PlanChannel, node *domainmedia.Node) {
 	if s.noteNodeFailure(c.ChannelKey) < nodeFailThreshold {
 		return
 	}
@@ -1163,7 +1173,10 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 	if !found {
 		return nil, errors.New("录像片段已失效（可能已被覆盖或删除）")
 	}
-	app, stream, err := s.store.PlaybackStart(ctx, node.IP, node.HTTPPort, node.Secret, key,
+	if s.stream == nil {
+		return nil, errors.New("流媒体客户端未配置")
+	}
+	app, stream, err := s.stream.PlaybackStart(ctx, node.IP, node.HTTPPort, node.Secret, key,
 		uint32(rec.SlotID), objID, offset)
 	if err != nil {
 		return nil, fmt.Errorf("打开回放源失败: %w", err)
@@ -1182,7 +1195,7 @@ func (s *Service) playbackForRecord(ctx context.Context, rec *domainrecord.Cloud
 	s.playSessions[rec.ID] = playbackSession{channelID: rec.ChannelID, nodeID: node.NodeID, app: app, stream: stream}
 	s.playMu.Unlock()
 	for _, old := range stale {
-		_ = s.store.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, old.app, old.stream)
+		_ = s.stream.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, old.app, old.stream)
 	}
 	// 回放只走 RTSP（仅 CS 桌面客户端使用）；web 回放经 FlvURL（HTTP-FLV，管理端事件回放用）。
 	// 地址由 playurl 统一生成：RTSP start 用毫秒、FLV start/end 用秒（ZCS 约定）。
@@ -1238,7 +1251,7 @@ func (s *Service) stopCloud(ctx context.Context, ch *channel.Channel, _ *device.
 	if err != nil {
 		return err
 	}
-	return s.store.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, sess.app, sess.stream)
+	return s.stream.PlaybackStop(ctx, node.IP, node.HTTPPort, node.Secret, sess.app, sess.stream)
 }
 
 // resolveSegmentObject 用 ZCS record/query 以“通道 + 段时间”解析该片段当前对应的对象 id。
@@ -1247,7 +1260,7 @@ func (s *Service) stopCloud(ctx context.Context, ch *channel.Channel, _ *device.
 //   - found=false：该段已被覆盖/删除（物理数据不存在），调用方应视为“已失效”。
 //
 // 槽位复用后同一槽号对应的新段起始毫秒必然不同，故按 start_ms 精确匹配不会误配到新段。
-func (s *Service) resolveSegmentObject(ctx context.Context, node *domainmedia.StorageNode, rec *domainrecord.CloudRecord) (objID int64, found bool, err error) {
+func (s *Service) resolveSegmentObject(ctx context.Context, node *domainmedia.Node, rec *domainrecord.CloudRecord) (objID int64, found bool, err error) {
 	if rec.ChannelKey == "" {
 		return 0, false, errors.New("片段缺少通道标识")
 	}
@@ -1365,7 +1378,7 @@ func (s *Service) PurgeCloud(ctx context.Context, deviceID, channelID int64) (in
 const purgeDeleteBatch = 200
 
 // deleteObjectOrSlot 优先按对象 id 删除；对象 id 缺失时回退按槽号删除。
-func (s *Service) deleteObjectOrSlot(ctx context.Context, node *domainmedia.StorageNode, rec *domainrecord.CloudRecord, objID int64) (int, error) {
+func (s *Service) deleteObjectOrSlot(ctx context.Context, node *domainmedia.Node, rec *domainrecord.CloudRecord, objID int64) (int, error) {
 	if objID > 0 {
 		return s.store.RecordDeleteObjects(ctx, node.IP, node.HTTPPort, node.Secret, []int64{objID})
 	}
@@ -1373,6 +1386,14 @@ func (s *Service) deleteObjectOrSlot(ctx context.Context, node *domainmedia.Stor
 		return 0, errors.New("片段缺少槽位号")
 	}
 	return s.store.RecordDelete(ctx, node.IP, node.HTTPPort, node.Secret, []uint32{uint32(rec.SlotID)})
+}
+
+// recordObjectServerID 取封口回调里的统一 serverId；旧字段 mediaServerId 兼容。
+func recordObjectServerID(p *RecordObjectEvent) string {
+	if s := strings.TrimSpace(p.ServerID); s != "" {
+		return s
+	}
+	return strings.TrimSpace(p.MediaServerID)
 }
 
 // IngestRecordObject 处理 ZCS on_record_object 封口回调：解析 channel_key 回填 device/channel id 后入库。
@@ -1421,8 +1442,30 @@ func (s *Service) IngestRecordObject(p *RecordObjectEvent) error {
 		PeriodKey: periodKeyOf(p.StartTime, s.planTimeZone(deviceID)),
 		StartMs:   p.StartTime, EndMs: p.EndTime,
 		DurationMs: duration, SizeBytes: p.FileSize,
-		StorageNodeID: domainmedia.StorageNodeID(p.IP, p.NodeID), Status: status,
+		StorageNodeID: s.resolveRecordObjectNodeID(p), Status: status,
 	})
+}
+
+// resolveRecordObjectNodeID 解析封口回调所属存储节点的 node_id：
+// 优先按 <ip>_<serverId> 精确匹配已注册节点；回调未带 ip 或 ip 与注册值不一致时，
+// 退而按 serverId 在存储节点里匹配（同机多实例场景下仍能落到正确节点）。
+func (s *Service) resolveRecordObjectNodeID(p *RecordObjectEvent) string {
+	ip := strings.TrimSpace(p.IP)
+	sid := recordObjectServerID(p)
+	candidate := domainmedia.NodeID(ip, sid)
+	if n, err := s.nodes.GetNodeByNodeID(candidate); err == nil && n != nil && n.SupportsStorage() {
+		return n.NodeID
+	}
+	if sid != "" {
+		if nodes, err := s.nodes.ListNodes(domainmedia.NodeTypeStorage); err == nil {
+			for _, n := range nodes {
+				if n != nil && n.ServerID == sid {
+					return n.NodeID
+				}
+			}
+		}
+	}
+	return candidate
 }
 
 // BackfillCloud 对账补录：以 ZCS record/query 为准，把漏收封口回调的已封口 PS 段补进 zws_cloud_record。
@@ -1557,13 +1600,13 @@ func prevFormat(p *domainrecord.Plan) int {
 	return p.RecordFormat
 }
 
-func (s *Service) pickStorageNode() (*domainmedia.StorageNode, error) {
+func (s *Service) pickStorageNode() (*domainmedia.Node, error) {
 	return s.pickStorageNodeFor("", "")
 }
 
 // pickStorageNodeFor 按通道键选存储节点（容量/槽位打分 + 哈希亲和，见 nodepick.go）。
-func (s *Service) pickStorageNodeFor(key, excludeNodeID string) (*domainmedia.StorageNode, error) {
-	nodes, err := s.nodes.ListStorageNodes()
+func (s *Service) pickStorageNodeFor(key, excludeNodeID string) (*domainmedia.Node, error) {
+	nodes, err := s.nodes.ListNodes(domainmedia.NodeTypeStorage)
 	if err != nil {
 		return nil, err
 	}
@@ -1576,9 +1619,9 @@ func (s *Service) pickStorageNodeFor(key, excludeNodeID string) (*domainmedia.St
 
 // storageNodeForChannel 取计划通道的存储节点：既有节点在线可用则沿用（保持亲和），
 // 否则按通道键重新打分选节点。
-func (s *Service) storageNodeForChannel(key, preferredNodeID string) (*domainmedia.StorageNode, error) {
+func (s *Service) storageNodeForChannel(key, preferredNodeID string) (*domainmedia.Node, error) {
 	if preferredNodeID != "" {
-		if n, err := s.nodes.GetStorageNodeByNodeID(preferredNodeID); err == nil && n != nil && n.Online && n.HTTPPort > 0 {
+		if n, err := s.nodes.GetNodeByNodeID(preferredNodeID); err == nil && n != nil && n.Online && n.SupportsStorage() && n.HTTPPort > 0 {
 			return n, nil
 		}
 	}
@@ -1596,9 +1639,9 @@ func (s *Service) resetNodeFailure(key string) { delete(s.nodeFails, key) }
 
 // storageNodeByID 按节点标识取存储节点；缺失/查不到时回退首台在线节点（兼容旧数据）。
 // 分布式部署下片段操作必须打到片段所属节点，不能统一用“第一台”。
-func (s *Service) storageNodeByID(nodeID string) (*domainmedia.StorageNode, error) {
+func (s *Service) storageNodeByID(nodeID string) (*domainmedia.Node, error) {
 	if nodeID = strings.TrimSpace(nodeID); nodeID != "" {
-		if n, err := s.nodes.GetStorageNodeByNodeID(nodeID); err == nil && n != nil {
+		if n, err := s.nodes.GetNodeByNodeID(nodeID); err == nil && n != nil && n.SupportsStorage() {
 			return n, nil
 		}
 	}

@@ -1,4 +1,5 @@
-// Package mediaclient 媒体节点（ZMS）WebAPI 客户端。实现 application/preview.MediaClient。
+// Package mediaclient 流媒体（ZMF /index/api/*）WebAPI 客户端。实现 application/preview.MediaClient 与
+// application/record.StreamClient（云端回放起停）。
 package mediaclient
 
 import (
@@ -14,7 +15,7 @@ import (
 	domainmedia "zweb-server/internal/domain/media"
 )
 
-// ZMSClient 调用 ZMS 的 `/index/api/*` 控制平面。
+// ZMSClient 调用 ZMF 流媒体接口的 `/index/api/*` 控制平面。
 type ZMSClient struct {
 	http *http.Client
 }
@@ -190,4 +191,54 @@ func (c *ZMSClient) StreamStats(ctx context.Context, ip string, httpPort int, se
 		out[it.Stream] = it
 	}
 	return out, nil
+}
+
+// PlaybackStart 打开云端回放 VOD 源（同一 stream 幂等），返回可用的 app/stream。
+// 属于流媒体控制面（/index/api/playback/start），与直播共用同一节点接口；只有
+// storage/all 节点具备回放能力（media-alone 会返回不支持错误）。
+// objectID>0 时按对象定位，否则回退按槽号；startMs 为段内相对起播毫秒。
+func (c *ZMSClient) PlaybackStart(ctx context.Context, ip string, httpPort int, secret, channel string, slot uint32, objectID int64, startMs int64) (app, stream string, err error) {
+	q := url.Values{}
+	if channel != "" {
+		q.Set("channel", channel)
+	}
+	if objectID > 0 {
+		q.Set("object", strconv.FormatInt(objectID, 10))
+	} else {
+		q.Set("slot", strconv.FormatUint(uint64(slot), 10))
+	}
+	q.Set("app", "playback")
+	q.Set("start", strconv.FormatInt(startMs, 10))
+	r, err := c.call(ctx, ip, httpPort, secret, "playback/start", q)
+	if err != nil {
+		return "", "", err
+	}
+	var data struct {
+		App    string `json:"app"`
+		Stream string `json:"stream"`
+		Format int    `json:"format"`
+		Hls    string `json:"hls"`
+	}
+	if len(r.Data) > 0 {
+		if err := json.Unmarshal(r.Data, &data); err != nil {
+			return "", "", err
+		}
+	}
+	if data.Format == 3 && data.Hls != "" {
+		// fMP4 走 HLS，不经 HTTP-FLV；本平台只录 PS，正常不会到这里。
+		return "", "", fmt.Errorf("该录像为 fMP4，仅支持 HLS 回放")
+	}
+	if data.App == "" || data.Stream == "" {
+		return "", "", fmt.Errorf("回放源未就绪（节点未返回 app/stream）")
+	}
+	return data.App, data.Stream, nil
+}
+
+// PlaybackStop 关闭云端回放 VOD 源，释放该 app/stream 占用的源（不关闭会泄漏源）。
+func (c *ZMSClient) PlaybackStop(ctx context.Context, ip string, httpPort int, secret, app, stream string) error {
+	q := url.Values{}
+	q.Set("app", app)
+	q.Set("stream", stream)
+	_, err := c.call(ctx, ip, httpPort, secret, "playback/stop", q)
+	return err
 }

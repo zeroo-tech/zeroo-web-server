@@ -176,7 +176,7 @@ func pickRecording(recs []port.DeviceRecording, startMs int64) *port.DeviceRecor
 }
 
 // waitStream 等待拉流代理在媒体节点上出流（首次出帧/有码率），超时返回错误。
-func (s *Service) waitStream(ctx context.Context, node domainmedia.MediaServer, stream string, timeout time.Duration) error {
+func (s *Service) waitStream(ctx context.Context, node domainmedia.Node, stream string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		if s.zms == nil {

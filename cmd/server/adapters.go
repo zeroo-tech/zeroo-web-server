@@ -265,11 +265,3 @@ func (a storageAdapter) RecordQuery(ctx context.Context, ip string, httpPort int
 	}
 	return out, nil
 }
-
-func (a storageAdapter) PlaybackStart(ctx context.Context, ip string, httpPort int, secret, channel string, slot uint32, objectID int64, startMs int64) (string, string, error) {
-	return a.c.PlaybackStart(ctx, ip, httpPort, secret, channel, slot, objectID, startMs)
-}
-
-func (a storageAdapter) PlaybackStop(ctx context.Context, ip string, httpPort int, secret, app, stream string) error {
-	return a.c.PlaybackStop(ctx, ip, httpPort, secret, app, stream)
-}

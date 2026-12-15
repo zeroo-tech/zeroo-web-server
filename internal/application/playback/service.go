@@ -10,6 +10,9 @@ package playback
 import (
 	"context"
 	"errors"
+	"hash/fnv"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,7 +89,7 @@ type session struct {
 	protocol  string
 	stream    string
 	proxyKey  string // ONVIF：ZMS 拉流代理 key（停止时精确删除）
-	node      domainmedia.MediaServer
+	node      domainmedia.Node
 }
 
 func NewService(media domainmedia.Repository, zms MediaClient) *Service {
@@ -202,21 +205,56 @@ func (s *Service) driver(b *device.Binding) (port.PlaybackDriver, error) {
 	return d, nil
 }
 
-// pickNode 选择在线媒体节点。
-func (s *Service) pickNode() (*domainmedia.MediaServer, error) {
+// pickNode 选在线流媒体节点（最小连接数 + 哈希打散）：
+//   - 在线、具备流媒体能力（media/all）且 HTTP 端口有效；
+//   - 节点负载取心跳上报流数与本进程回放会话数较大者，最小者优先；
+//   - 并列按节点标识哈希稳定选择。
+func (s *Service) pickNode() (*domainmedia.Node, error) {
 	if s.media == nil {
 		return nil, ErrNoMediaNode
 	}
-	nodes, err := s.media.ListMediaServers()
+	nodes, err := s.media.ListNodes(domainmedia.NodeTypeMedia)
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		if n != nil && n.Online {
-			return n, nil
+	sessions := make(map[int64]int, len(nodes))
+	s.mu.Lock()
+	for _, sess := range s.sessions {
+		if sess != nil {
+			sessions[sess.node.ID]++
 		}
 	}
-	return nil, ErrNoMediaNode
+	s.mu.Unlock()
+	cand := make([]*domainmedia.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n != nil && n.Online && n.SupportsLive() && n.HTTPPort > 0 {
+			cand = append(cand, n)
+		}
+	}
+	if len(cand) == 0 {
+		return nil, ErrNoMediaNode
+	}
+	load := func(n *domainmedia.Node) int {
+		if n.Streams > sessions[n.ID] {
+			return n.Streams
+		}
+		return sessions[n.ID]
+	}
+	sort.SliceStable(cand, func(i, j int) bool {
+		li, lj := load(cand[i]), load(cand[j])
+		if li != lj {
+			return li < lj
+		}
+		return playbackNodeHash(cand[i].ID) < playbackNodeHash(cand[j].ID)
+	})
+	return cand[0], nil
+}
+
+func playbackNodeHash(nodeID int64) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("playback|"))
+	_, _ = h.Write([]byte(strconv.FormatInt(nodeID, 10)))
+	return h.Sum64()
 }
 
 // playbackStream 回放流标识：<设备内码>_<通道内码>_playback（与直播/录制流名区分）。
@@ -230,6 +268,6 @@ func playbackStream(dev *device.Device, ch *channel.Channel) string {
 }
 
 // playURLs 设备侧回放地址由 playurl 统一生成（ZMS：rtsp/flv/hls，签名同直播）。
-func playURLs(node domainmedia.MediaServer, app, stream string) map[string]string {
+func playURLs(node domainmedia.Node, app, stream string) map[string]string {
 	return playurl.StreamPlaybackURLs(playurl.Node{IP: node.IP, HTTPPort: node.HTTPPort, RTSPPort: node.RTSPPort}, app, stream)
 }
