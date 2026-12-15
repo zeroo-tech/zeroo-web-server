@@ -1,8 +1,9 @@
-// Package control 客户端云台/预置位编排：按接入协议分发到 GB28181 / ONVIF。
+// Package control 客户端云台/预置位编排：按接入协议（driver 注册表）分发到 GB28181 / ONVIF。
 //
 // 云台与预置位仅供桌面客户端在用户显式操作时调用（双击起播不触发）。
 // GB 复用 access.Service 现有的 SIP 控制方法；ONVIF 复用 onvif.Service 的会话能力，
 // 二者经 main 组装为接口注入，application 层不直接依赖其它 application 包。
+// 各协议的归一化操作实现在 gb.go / onvif.go（实现 driver 接口）；新增协议实现该接口并注册即可。
 package control
 
 import (
@@ -111,10 +112,24 @@ type Service struct {
 	devices  device.Repository
 	gb       GBOps
 	onvif    ONVIFOps
+	drivers  map[string]driver
 }
 
 func NewService(channels channel.Repository, devices device.Repository, gb GBOps, onvif ONVIFOps) *Service {
-	return &Service{channels: channels, devices: devices, gb: gb, onvif: onvif}
+	s := &Service{channels: channels, devices: devices, gb: gb, onvif: onvif}
+	s.drivers = map[string]driver{
+		device.ProtocolGB28181: gbDriver{s: s},
+		device.ProtocolONVIF:   onvifDriver{s: s},
+	}
+	return s
+}
+
+// dispatch 按绑定协议取驱动；无对应驱动时返回 missing（不同方法的不支持错误不同）。
+func (s *Service) dispatch(b *device.Binding, missing error) (driver, error) {
+	if d, ok := s.drivers[b.Protocol]; ok && d != nil {
+		return d, nil
+	}
+	return nil, missing
 }
 
 // PTZ 云台控制。speed/zoom 取值 1~10（客户端 UI 速度档位）。
@@ -135,37 +150,11 @@ func (s *Service) PTZ(ctx context.Context, channelID int64, direction string, sp
 	}
 	speed = clamp(speed, 1, 10)
 	zoom = clamp(zoom, 1, 10)
-
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		// 国标速度 0~255，变倍 0~16；沿用旧平台映射档位。
-		h := speed * 25
-		v := speed * 25
-		z := zoom * 16 / 10
-		return s.gb.PTZ(ctx, ch.DeviceID, gbID, dir, h, v, z)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		if dir == "stop" {
-			return s.onvif.StopPTZ(ctx, ch.DeviceID, token)
-		}
-		x, y, z := ptzVelocity(dir, float64(speed)/10.0, float64(zoom)/10.0)
-		return s.onvif.MovePTZ(ctx, ch.DeviceID, token, x, y, z)
-	default:
-		return ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return err
 	}
+	return d.PTZ(ctx, ch, dir, speed, zoom)
 }
 
 // ListPresets 预置位列表。
@@ -174,36 +163,11 @@ func (s *Service) ListPresets(ctx context.Context, channelID int64) ([]Preset, e
 	if err != nil {
 		return nil, err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return nil, err
-		}
-		if s.gb == nil {
-			return nil, ErrProtocol
-		}
-		list, err := s.gb.ListPresets(ctx, ch.DeviceID, gbID)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]Preset, 0, len(list))
-		for _, p := range list {
-			out = append(out, Preset{ID: p.ID, Name: p.Name})
-		}
-		return out, nil
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return nil, ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return nil, err
-		}
-		return s.onvif.ListPresets(ctx, ch.DeviceID, token)
-	default:
-		return nil, ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return nil, err
 	}
+	return d.ListPresets(ctx, ch)
 }
 
 // SetPreset 保存当前画面为预置位。
@@ -215,31 +179,11 @@ func (s *Service) SetPreset(ctx context.Context, channelID int64, presetNo int, 
 	if presetNo <= 0 {
 		presetNo = nextPresetNo(ctx, s, channelID)
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return nil, err
-		}
-		if s.gb == nil {
-			return nil, ErrProtocol
-		}
-		if err := s.gb.PresetSet(ctx, ch.DeviceID, gbID, presetNo); err != nil {
-			return nil, err
-		}
-		return &Preset{ID: strconv.Itoa(presetNo), Name: name}, nil
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return nil, ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return nil, err
-		}
-		return s.onvif.SetPreset(ctx, ch.DeviceID, token, presetNo, name)
-	default:
-		return nil, ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return nil, err
 	}
+	return d.SetPreset(ctx, ch, presetNo, name)
 }
 
 // GotoPreset 调用预置位。
@@ -248,32 +192,11 @@ func (s *Service) GotoPreset(ctx context.Context, channelID int64, presetID stri
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		no, err := strconv.Atoi(strings.TrimSpace(presetID))
-		if err != nil {
-			return errors.New("预置位编号非法")
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		return s.gb.PresetGoto(ctx, ch.DeviceID, gbID, no)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		return s.onvif.GotoPreset(ctx, ch.DeviceID, token, presetID)
-	default:
-		return ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return err
 	}
+	return d.GotoPreset(ctx, ch, presetID)
 }
 
 // RemovePreset 删除预置位。
@@ -282,32 +205,11 @@ func (s *Service) RemovePreset(ctx context.Context, channelID int64, presetID st
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		no, err := strconv.Atoi(strings.TrimSpace(presetID))
-		if err != nil {
-			return errors.New("预置位编号非法")
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		return s.gb.PresetRemove(ctx, ch.DeviceID, gbID, no)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		return s.onvif.RemovePreset(ctx, ch.DeviceID, token, presetID)
-	default:
-		return ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return err
 	}
+	return d.RemovePreset(ctx, ch, presetID)
 }
 
 // ===== 云台扩展：状态 / 绝对-相对定位 / 巡航 =====
@@ -318,32 +220,11 @@ func (s *Service) PTZStatus(ctx context.Context, channelID int64) (*PTZStatus, e
 	if err != nil {
 		return nil, err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return nil, err
-		}
-		if s.gb == nil {
-			return nil, ErrProtocol
-		}
-		pos, err := s.gb.PTZPosition(ctx, ch.DeviceID, gbID)
-		if err != nil {
-			return nil, err
-		}
-		return &PTZStatus{Pan: pos.Pan, Tilt: pos.Tilt, Zoom: pos.Zoom}, nil
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return nil, ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return nil, err
-		}
-		return s.onvif.PTZStatus(ctx, ch.DeviceID, token)
-	default:
-		return nil, ErrProtocol
+	d, err := s.dispatch(b, ErrProtocol)
+	if err != nil {
+		return nil, err
 	}
+	return d.PTZStatus(ctx, ch)
 }
 
 // MoveAbsolute 绝对定位（GB 协议无此指令）。
@@ -352,17 +233,11 @@ func (s *Service) MoveAbsolute(ctx context.Context, channelID int64, pos PTZVect
 	if err != nil {
 		return err
 	}
-	if b.Protocol != device.ProtocolONVIF {
-		return ErrPTZVector
-	}
-	if s.onvif == nil {
-		return ErrProtocol
-	}
-	token, err := s.profileToken(channelID)
+	d, err := s.dispatch(b, ErrPTZVector)
 	if err != nil {
 		return err
 	}
-	return s.onvif.MoveAbsolute(ctx, ch.DeviceID, token, pos, speed)
+	return d.MoveAbsolute(ctx, ch, pos, speed)
 }
 
 // MoveRelative 相对定位（GB 协议无此指令）。
@@ -371,17 +246,11 @@ func (s *Service) MoveRelative(ctx context.Context, channelID int64, vec PTZVect
 	if err != nil {
 		return err
 	}
-	if b.Protocol != device.ProtocolONVIF {
-		return ErrPTZVector
-	}
-	if s.onvif == nil {
-		return ErrProtocol
-	}
-	token, err := s.profileToken(channelID)
+	d, err := s.dispatch(b, ErrPTZVector)
 	if err != nil {
 		return err
 	}
-	return s.onvif.MoveRelative(ctx, ch.DeviceID, token, vec, speed)
+	return d.MoveRelative(ctx, ch, vec, speed)
 }
 
 // ListCruiseTracks 巡航轨迹列表；GB 列表不含点时逐条查询补齐。
@@ -390,41 +259,11 @@ func (s *Service) ListCruiseTracks(ctx context.Context, channelID int64) ([]Crui
 	if err != nil {
 		return nil, err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return nil, err
-		}
-		if s.gb == nil {
-			return nil, ErrProtocol
-		}
-		list, err := s.gb.CruiseTracks(ctx, ch.DeviceID, gbID)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]CruiseTrack, 0, len(list))
-		for _, t := range list {
-			if len(t.Points) == 0 {
-				if detail, derr := s.gb.CruiseTrack(ctx, ch.DeviceID, gbID, t.Number); derr == nil {
-					t = detail
-				}
-			}
-			out = append(out, gbCruiseTrack(t))
-		}
-		return out, nil
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return nil, ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return nil, err
-		}
-		return s.onvif.ListPresetTours(ctx, ch.DeviceID, token)
-	default:
-		return nil, ErrCruiseUnsupported
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
+	if err != nil {
+		return nil, err
 	}
+	return d.ListCruiseTracks(ctx, ch)
 }
 
 // CreateCruiseTrack 新建巡航轨迹（GB 组号预置，不支持新建）。
@@ -433,21 +272,11 @@ func (s *Service) CreateCruiseTrack(ctx context.Context, channelID int64, name s
 	if err != nil {
 		return nil, err
 	}
-	if b.Protocol != device.ProtocolONVIF {
-		return nil, ErrCruiseUnsupported
-	}
-	if s.onvif == nil {
-		return nil, ErrProtocol
-	}
-	token, err := s.profileToken(channelID)
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.onvif.CreatePresetTour(ctx, ch.DeviceID, token, name)
-	if err != nil {
-		return nil, err
-	}
-	return &CruiseTrack{ID: id, Name: name}, nil
+	return d.CreateCruiseTrack(ctx, ch, name)
 }
 
 // RemoveCruiseTrack 删除巡航轨迹（GB 不支持删除组）。
@@ -456,17 +285,11 @@ func (s *Service) RemoveCruiseTrack(ctx context.Context, channelID int64, trackI
 	if err != nil {
 		return err
 	}
-	if b.Protocol != device.ProtocolONVIF {
-		return ErrCruiseUnsupported
-	}
-	if s.onvif == nil {
-		return ErrProtocol
-	}
-	token, err := s.profileToken(channelID)
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
 	if err != nil {
 		return err
 	}
-	return s.onvif.DeletePresetTour(ctx, ch.DeviceID, token, trackID)
+	return d.RemoveCruiseTrack(ctx, ch, trackID)
 }
 
 // AddCruisePoint 加入巡航点。
@@ -475,58 +298,11 @@ func (s *Service) AddCruisePoint(ctx context.Context, channelID int64, trackID s
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		track, err := strconv.Atoi(strings.TrimSpace(trackID))
-		if err != nil {
-			return errors.New("巡航组号非法")
-		}
-		preset, err := strconv.Atoi(strings.TrimSpace(point.PresetID))
-		if err != nil || preset <= 0 {
-			return errors.New("预置位编号非法")
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		if err := s.gb.CruiseAddPoint(ctx, ch.DeviceID, gbID, track, preset); err != nil {
-			return err
-		}
-		if point.Speed > 0 {
-			if err := s.gb.CruiseSetSpeed(ctx, ch.DeviceID, gbID, track, point.Speed); err != nil {
-				return err
-			}
-		}
-		if point.StaySec > 0 {
-			if err := s.gb.CruiseSetDwell(ctx, ch.DeviceID, gbID, track, point.StaySec); err != nil {
-				return err
-			}
-		}
-		return nil
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		tours, err := s.onvif.ListPresetTours(ctx, ch.DeviceID, token)
-		if err != nil {
-			return err
-		}
-		tour, ok := findCruiseTrack(tours, trackID)
-		if !ok {
-			return errors.New("巡航轨迹不存在")
-		}
-		tour.Points = append(tour.Points, point)
-		return s.onvif.SavePresetTour(ctx, ch.DeviceID, token, tour)
-	default:
-		return ErrCruiseUnsupported
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
+	if err != nil {
+		return err
 	}
+	return d.AddCruisePoint(ctx, ch, trackID, point)
 }
 
 // DeleteCruisePoint 删除巡航点。
@@ -535,51 +311,11 @@ func (s *Service) DeleteCruisePoint(ctx context.Context, channelID int64, trackI
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		track, err := strconv.Atoi(strings.TrimSpace(trackID))
-		if err != nil {
-			return errors.New("巡航组号非法")
-		}
-		preset, err := strconv.Atoi(strings.TrimSpace(presetID))
-		if err != nil || preset <= 0 {
-			return errors.New("预置位编号非法")
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		return s.gb.CruiseDeletePoint(ctx, ch.DeviceID, gbID, track, preset)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		tours, err := s.onvif.ListPresetTours(ctx, ch.DeviceID, token)
-		if err != nil {
-			return err
-		}
-		tour, ok := findCruiseTrack(tours, trackID)
-		if !ok {
-			return errors.New("巡航轨迹不存在")
-		}
-		kept := tour.Points[:0]
-		for _, p := range tour.Points {
-			if p.PresetID != presetID {
-				kept = append(kept, p)
-			}
-		}
-		tour.Points = kept
-		return s.onvif.SavePresetTour(ctx, ch.DeviceID, token, tour)
-	default:
-		return ErrCruiseUnsupported
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
+	if err != nil {
+		return err
 	}
+	return d.DeleteCruisePoint(ctx, ch, trackID, presetID)
 }
 
 // StartCruise 开始巡航；speed/dwellSec 非 0 时先更新（GB 组级，ONVIF 点级）。
@@ -588,63 +324,11 @@ func (s *Service) StartCruise(ctx context.Context, channelID int64, trackID stri
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		track, err := strconv.Atoi(strings.TrimSpace(trackID))
-		if err != nil {
-			return errors.New("巡航组号非法")
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		if speed > 0 {
-			if err := s.gb.CruiseSetSpeed(ctx, ch.DeviceID, gbID, track, speed); err != nil {
-				return err
-			}
-		}
-		if dwellSec > 0 {
-			if err := s.gb.CruiseSetDwell(ctx, ch.DeviceID, gbID, track, dwellSec); err != nil {
-				return err
-			}
-		}
-		return s.gb.CruiseStart(ctx, ch.DeviceID, gbID, track)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		if speed > 0 || dwellSec > 0 {
-			tours, err := s.onvif.ListPresetTours(ctx, ch.DeviceID, token)
-			if err != nil {
-				return err
-			}
-			tour, ok := findCruiseTrack(tours, trackID)
-			if !ok {
-				return errors.New("巡航轨迹不存在")
-			}
-			for i := range tour.Points {
-				if speed > 0 {
-					tour.Points[i].Speed = speed
-				}
-				if dwellSec > 0 {
-					tour.Points[i].StaySec = dwellSec
-				}
-			}
-			if err := s.onvif.SavePresetTour(ctx, ch.DeviceID, token, tour); err != nil {
-				return err
-			}
-		}
-		return s.onvif.OperatePresetTour(ctx, ch.DeviceID, token, trackID, "Start")
-	default:
-		return ErrCruiseUnsupported
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
+	if err != nil {
+		return err
 	}
+	return d.StartCruise(ctx, ch, trackID, speed, dwellSec)
 }
 
 // StopCruise 停止巡航。
@@ -653,39 +337,11 @@ func (s *Service) StopCruise(ctx context.Context, channelID int64) error {
 	if err != nil {
 		return err
 	}
-	switch b.Protocol {
-	case device.ProtocolGB28181:
-		gbID, err := s.gbChannelID(ch)
-		if err != nil {
-			return err
-		}
-		if s.gb == nil {
-			return ErrProtocol
-		}
-		return s.gb.CruiseStop(ctx, ch.DeviceID, gbID)
-	case device.ProtocolONVIF:
-		if s.onvif == nil {
-			return ErrProtocol
-		}
-		token, err := s.profileToken(channelID)
-		if err != nil {
-			return err
-		}
-		tours, err := s.onvif.ListPresetTours(ctx, ch.DeviceID, token)
-		if err != nil {
-			return err
-		}
-		for _, t := range tours {
-			if t.State == "Touring" || t.State == "Paused" {
-				if err := s.onvif.OperatePresetTour(ctx, ch.DeviceID, token, t.ID, "Stop"); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	default:
-		return ErrCruiseUnsupported
+	d, err := s.dispatch(b, ErrCruiseUnsupported)
+	if err != nil {
+		return err
 	}
+	return d.StopCruise(ctx, ch)
 }
 
 // gbCruiseTrack GB 轨迹 → 归一化结构。

@@ -100,11 +100,11 @@
   - ZMS：按活动会话数最少 + `(stream, 节点 id)` 哈希亲和选节点；巡检与 `AliveStreams` 汇总全部在线节点；当前节点离线或连续自愈失败 3 次才换节点并清旧节点残留，新地址随心跳返回。
   - ZCS：按空槽 + 容量利用率 + `(通道键, 节点 id)` 哈希选节点；`Enable` 按通道选节点落库（重新启用沿用在线节点），`Disable`/对账按各通道节点路由；离线或连续失败 3 次才迁节点并落库。
 
-### 14. 加一个新协议要改十几处 —— 待办
+### 14. 加一个新协议要改十几处 —— 已修（云台/预置位/巡航）
 - **场景**：未来接入新协议或插件协议。
-- **现在**：`channeldrv.Driver` 接口定义了但全仓零引用；实际分发是 `control` 十几处 `switch 协议`、`preview` 几处 switch、`access` 的 if 判断。
+- **现在**：`channeldrv.Driver` 接口定义了但全仓零引用；实际分发是 `control` 15 处 `switch 协议`、`preview` 几处 switch、`access` 的 if 判断。
 - **会坏**：加协议要翻遍 switch 逐个改，漏一处某功能不通。
-- **改法**：取流/云台/预置位/能力收进 Driver 按协议注册；或删掉未使用的 `channeldrv`。
+- **改法**：`control` 抽 `driver` 接口（PTZ/预置位/状态/绝对-相对定位/巡航），GB 与 ONVIF 实现分到 `gb.go`/`onvif.go`，`NewService` 按协议注册，15 处 switch 收敛为一次注册表分发；删除零引用的 `channeldrv` 空壳包。预览侧 `create` 仍保留一处按协议 switch（GB/ONVIF/插件取流形态不同），已列为后续收敛项；`access` 的协议判断由可注入的 `ONVIF`/`PluginSyncer`/`PluginSubscriber` 接口承接。
 
 ### 15. 事件入库/投影三套实现已漂移 —— 待办
 - **场景**：GB 报警、ONVIF 事件、插件 MQTT 事件分别进入。

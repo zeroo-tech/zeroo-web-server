@@ -634,7 +634,7 @@ erDiagram
 
 | 批次 | 内容 | 真机 | 状态 |
 |---|---|---|---|
-| **1 地基** | 3rdparty 两库迁移 + A/B/G 表（设备/绑定/通道/扩展/码流/能力/协议矩阵/SIP配置）+ 分层骨架 + channeldrv 接口 | 否 | **已完成** |
+| **1 地基** | 3rdparty 两库迁移 + A/B/G 表（设备/绑定/通道/扩展/码流/能力/协议矩阵/SIP配置）+ 分层骨架 + 控制协议驱动（`control.driver`） | 否 | **已完成** |
 | **2 设备/通道管理** | 设备、通道、绑定 CRUD + 数据字典 + 前端 `/devices` 页（列表/新增/编辑/地图选点/删除/通道列表） | 否 | **已完成** |
 | **3 GB28181 接入** | SIP 服务器（读 SIP 配置）+ REGISTER 鉴权 + 心跳保活 + MANSCDP 订阅（目录/位置/报警）+ 目录同步落通道；建 D 切片事件表并写 `zws_event/zws_alarm` | **是** | 进行中（待真机联调） |
 | **4 ONVIF 接入** | 设备增删鉴权 + 媒体 profile 发现落通道 + 心跳探活 + PullPoint 事件订阅；事件进 D 切片 | **是** | **已完成（真机验证；ONVIF 预览已可用）** |
@@ -644,14 +644,15 @@ erDiagram
 > **5.5 录制与回放（E 切片，已实现）**：设备维度连续录制（复用预览取流→ZCS 拉流落 PS）+ 看护器对齐 + 云端录像按通道按天时间轴回放（ZCS HTTP-FLV 复用 Jessibuca）。录制统一 ZCS，不做 ZMS MP4。
 
 > 播放器边界：**web 播放器**（本项目 `frontend/src/components/player/`，批次 5）只做播放；
-> **客户端播放器**独立，经协议接口使用预览/云台/预置位。二者共用后端 `channeldrv.Driver`。
+> **客户端播放器**独立，经协议接口使用预览/云台/预置位。预览地址统一由 `application/playurl` 生成；云台/预置位/巡航经 `application/control` 的 `driver` 按协议分发。
 
 ### 扩展点与后续规划（国标级联 / 设备接入插件）
 
 > 本节回答“后面加东西好不好加”。约定：新增**接入协议**算“设备接入插件”；**国标级联**是独立业务能力，不混入现有协议驱动。
 
 **已有可复用的地基**
-- 协议驱动抽象：`channeldrv.Driver`（play/stop/ptz/预置位/capabilities）+ `EventDriver/EventSink` + `Registry`（协议→驱动）。新增协议先实现该接口，业务层不感知实现。
+- 控制协议驱动：`application/control.driver`（PTZ / 预置位 / 状态 / 绝对-相对定位 / 巡航），`gb.go`、`onvif.go` 各自实现，`NewService` 按 `binding.protocol` 注册；新增协议的云台类能力只需实现该接口并注册，不改各业务方法。
+- 预览扩展接口：`preview.Inviter`（GB SIP）、`preview.ONVIFStreamer`（ONVIF 取流地址）、`preview.PluginStreamer`（插件取流 IPC）经 `cmd/server` 注入，按协议组合调用。
 - 存储来源回放抽象：`record.SegmentProvider`（cloud / device 两种来源，按 `zws_device.storage_kind` 分发）+ 协议 SPI `domain/port.PlaybackDriver`（设备本地录像查询/回放）+ `application/playback` 按协议注册驱动并管理回放会话（GB28181 P1a、ONVIF Profile G P1b 已实现；SDK 插件为 P2 后续扩展）。客户端契约不变，后端可独立扩展来源。ONVIF 回放媒体面经 ZMS 拉流代理（`proxy/add` 附加 `replay=1&range_from=<UTC yyyyMMddTHHmmss.SSSZ>&range_to=<同格式>&rate_control=no`，媒体节点按 ONVIF Replay 规范带 `Require: onvif-replay` + clock Range 起播；该扩展参数待 ZMS 侧支持，未支持前忽略附加参数、从录像起点拉流）。
 - 接入侧扩展接口：`access.Sender`（SIP 发送）、`access.ONVIF`（同步/订阅）、`preview.ONVIFStreamer`（取流地址），均由 `cmd/server` 适配注入，可替换为其它协议适配器。
 - 编码与目录：`domain/gbcode`（20 位国标码解析/生成/取号）+ `catalog.BuildCatalog()`（region/group/channel → 国标目录树视图），级联目录推送直接复用。
@@ -659,13 +660,13 @@ erDiagram
 
 **加“设备接入插件”的步骤（按现状）**
 1. `domain/device` 新增协议常量；`device` 创建入参按需扩展（参照 `ONVIFInput`）。
-2. 实现 `channeldrv.Driver`（必要时 + `EventDriver`），在 `cmd/server` 注册进 `Registry`。
+2. 云台/预置位/巡航：实现 `application/control` 的 `driver` 接口并在 `NewService` 注册；设备侧录像回放实现 `domain/port.PlaybackDriver`。若以插件方式接入（`protocol=plugin` + `port.IPCClient`）则无需新增 Go 协议与驱动。
 3. 接入同步/订阅：实现与 `access.ONVIF` 对应的小接口，在 `main` 注入；`access.Sync/SetSubscription` 按协议分发。
 4. 若取流方式不同：`preview.create` 增加分支（见下方“待收敛”），或把取流下沉到驱动。
 5. 前端：`device_type`/协议下拉、能力矩阵种子（`zws_protocol_operation`）、必要的配置页；登记 §5 页面矩阵。
 
 **待收敛的结构性缺口（加插件前建议先做，属于重构而非新功能）**
-- `preview.create()` 仍用 `switch binding.Protocol` 分支（GB INVITE / ONVIF 代理），新增协议必须改预览核心；建议把“取流地址/代理拉起”下沉到 `channeldrv.Driver`，由 `Registry` 分发。
+- `preview.create()` 仍用 `switch binding.Protocol` 分支（GB INVITE / ONVIF 代理 / 插件取流），新增协议必须改预览核心；建议后续把“取流地址/代理拉起”下沉为注册式分发（与 `control.driver` 同形态）。
 - `access.Sync/SetSubscription` 用 `if 协议==ONVIF else GB`；建议提炼 `Connector` 接口（Sync/SetSubscription/OnDeviceDeleted），按协议注册，避免每个新协议改 access。
 - 订阅状态表 `zws_event_subscription.protocol` 与能力矩阵目前只覆盖 GB/ONVIF/plugin；新协议需补种子与前端能力展示（通道能力由同步按矩阵推演写入，展示侧无需再改）。
 - 预览会话结构体含 GB/ONVIF 专属字段（`gbDeviceID/profileToken/proxyKey`）；收敛到驱动后应改为驱动侧会话对象。
@@ -676,7 +677,7 @@ erDiagram
 - **命名空间**：`/api/v1/client/*`（登录/登出仍用 `/api/v1/auth/*`）。鉴权统一 `Authorization: Bearer <token>`；登录 `POST /auth/login` 明文密码（bcrypt，生产必须 HTTPS）。
 - **接口面**：统一目录懒加载 `GET /client/catalog/children`（region/group/device/channel，节点 id 带 `r:/g:/d:/c:` 前缀，通道带 `capabilities`）；目录概览 `GET /client/catalog/summary?scope=region|group`（客户端根节点徽标用：按 scope 统计去重后的通道总数 / 在线通道数，在线口径与树节点一致 = 通道在线且所属设备在线，不统计设备数）；直播 `POST /client/channels/{id}/live/start|heartbeat|stop`（`StreamResult.urls` map）；云台 `POST .../ptz`、`GET .../ptz/status`、`POST .../ptz/absolute|relative`；预置位 `GET/POST .../presets`、`POST .../presets/{pid}/goto`、`DELETE .../presets/{pid}`；巡航 `GET/POST .../cruise/tracks`、`DELETE .../cruise/tracks/{tid}`、`POST .../cruise/tracks/{tid}/points`、`DELETE .../cruise/tracks/{tid}/points/{pid}`、`POST .../cruise/tracks/{tid}/start`、`POST .../cruise/stop`（GB=巡航组、ONVIF=PresetTour；GB 无建/删路线，组号固定 0~255）；录像回放 `GET .../playback/segments`、`POST .../playback/start|stop`（服务端生成回放地址；云端封装 ZCS 细节，GB28181 / ONVIF Profile G 设备本地回放均已实现；来源对客户端透明）。
 - **交互铁律**：**双击/选择通道起播只出画面，不调用任何云台/预置位接口**；云台与预置位只在用户显式打开云台面板或点击按钮时按需拉取，失败静默降级（面板置灰/轻提示），不得打断播放。通道是否支持云台以 `capabilities` 是否含 `ptz` 为准（由同步按 `channel_ext.ptz_type>0` 与协议矩阵推演写入 `zws_capability`，展示侧只读）。
-- **协议分发**：`application/control` 按 `binding.protocol` 分发——GB 复用 `access.Service` 的 SIP 控制方法，ONVIF 经 `onvif.Service`（本轮补齐 `Client`/`onvifdrv` 的 PTZ/预置位透传）。尚未把 PTZ 收进 `channeldrv.Driver`（留待插件化收敛时一并做）。
+- **协议分发**：`application/control` 经 `driver` 接口按 `binding.protocol` 从注册表取实现——GB 复用 `access.Service` 的 SIP 控制方法（`gb.go`），ONVIF 经 `onvif.Service`（`onvif.go`，本轮补齐 `Client`/`onvifdrv` 的 PTZ/预置位透传）。原未使用的 `channeldrv` 空壳包已删除。
 - **存储来源与回放路由（客户端不感知存储类型）**：客户端回放只认**通道 + 时间**（`GET .../playback/segments?start=&end=`）与**不透明片段标识**（`POST .../playback/start {segmentId,startMs}`），从不传存储类型。服务端以通道所属设备的 `zws_device.storage_kind` 反查链路：
   - `cloud` → 平台云端录像（ZCS + `zws_cloud_record`，已实现）；
   - `device` → 设备本地存储（NVR 硬盘等），回放走设备接入协议：**GB28181 已实现**（RecordInfo 检索 + Playback INVITE，媒体经 ZMS 出 `*_playback` 流）；**ONVIF Profile G 已实现**（Recording Search `FindRecordings/GetRecordingSearchResults` 检索录像条目 + `GetReplayUri` 取设备回放 RTSP，媒体经 ZMS 拉流代理出 `*_playback` 流）；SDK 插件（P2）实现同一 `domain/port.PlaybackDriver`。设备片段不落平台库，`segmentId` 以片段结束时间（epoch 毫秒，正数）作不透明标识（客户端不解析、原样回传；通道已先行分发存储来源，不会与云端自增 id 混淆）。ONVIF 按时间起播依赖媒体节点在 RTSP PLAY 携带 `Require: onvif-replay` + `Range: clock=<UTC>`（本端已把 `replay=1&range_from/range_to` 传给 ZMS；ZMS 支持前从录像起点起播）。
@@ -759,8 +760,8 @@ erDiagram
 
 - **协议库复用**：`3rdpart/gb28181-go`（独立 module，本地 replace）、`3rdpart/onvif-go`（包内路径已改为 `zweb-server/3rdpart/onvif-go`；批次 4 修正 PullMessages 对标准 `wsnt:Message > tt:Message` 嵌套形态的解析）。
 - **ONVIF 通道归一化**：一个物理视频源（`videoSourceToken`）= 一个通道；同一源的多个 profile 落为通道码流（`zws_stream_profile` 的 main/sub/third），通道 `external_key` 用视频源 token，默认名 `<设备名称>_channel_<物理通道号>`；每次重连成功都做一次同步，旧形态（profile 即通道）自动收敛。
-- **ONVIF 驱动分层**：业务接口在 `internal/application/onvif`（`Client`/`Factory` 接口 + 同步/心跳/事件用例），协议实现 `internal/infrastructure/onvifdrv`（包 3rdpart/onvif-go）；设备页「同步」与订阅开关经 `access` 按协议分发。播放/云台/预置位在批 5/6 落 `channeldrv.Driver` 时复用同一 Client。
-- **驱动抽象**：`internal/application/channeldrv.Driver`（play/ptz/预置位/capabilities）+ `EventDriver`/`EventSink`（事件订阅）。业务层只依赖接口。
+- **ONVIF 驱动分层**：业务接口在 `internal/application/onvif`（`Client`/`Factory` 接口 + 同步/心跳/事件用例），协议实现 `internal/infrastructure/onvifdrv`（包 3rdpart/onvif-go）；设备页「同步」与订阅开关经 `access` 按协议分发。云台/预置位经 `control` 的 `onvifDriver` 复用同一 Client。
+- **驱动抽象**：云台/预置位/巡航由 `application/control.driver` 按协议注册（`gb.go` / `onvif.go`）；设备侧回放由 `domain/port.PlaybackDriver` 按协议注册并有 `application/playback` 统一会话管理。原未使用的 `channeldrv` 包已删除。
 - **媒体**：外部 ZMS，经 `/index/api/*` 对接（批次 5 引入 mediakit 客户端 + `zws_media_server` 节点表）。
 - **录制/存储**：统一由 **ZCS（zstorage）** 承担（MPEG-PS 落盘 `.zslot` + RTSP 回放，`/index/api/zstorage/*`）。**不做 ZMS 的 MP4 录制**；ZMS 仅负责实时预览转封装。平台录制契约为 **PS**：`record/start` 固定 `format=1`；录制片段封口经 ZCS `on_record_object` hook 登记 `zws_cloud_record`（`format=1`，槽位号从 `locator="slot:<id>"` 解析），看护器周期用 `record/query` 对账补录（兜底 webhook 丢失）。
 - **预览取流生命周期（稳流，防“转圈/黑屏”）**：会话按**引用计数**管理（网页观看者 + 录制），预览关闭/录制停止只释放各自引用，**互不掐流**；观看者每 20s 心跳 `POST /channels/:id/live/heartbeat`，45s 无心跳自动释放（覆盖关页面/崩溃）。**取流看护器**每 5s 巡检 ZMS `media/list` 的码率与 `gopCount` 增长，判定“断流 / 长时间无 I 帧”，异常自动重建（GB：清理同名残留→重开 RTP→重新 INVITE；ONVIF：重拉代理），流名与播放地址保持不变，前端自愈；重建按指数退避（5s→60s），设备离线时暂停重试；媒体节点切换时心跳响应回带新地址，前端自动切播。
