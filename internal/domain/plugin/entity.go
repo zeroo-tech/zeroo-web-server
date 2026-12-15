@@ -3,6 +3,8 @@
 // Package plugin 代理宿主（agent）与插件实例领域（切片 H，受 plugaccess 编译开关门控）。
 package plugin
 
+import "strings"
+
 // 插件运行态。
 const (
 	DesiredEnabled  = "enabled"
@@ -78,6 +80,19 @@ type Plugin struct {
 	LastSeen     int64  `json:"lastSeen"`
 	CreateTime   string `json:"createTime"`
 	UpdateTime   string `json:"updateTime"`
+}
+
+// AgentAccessToken 取 agent 独占口令（平台出站调插件时的鉴权凭据）；
+// 未签发或查询失败返回空，由 IPC 工厂回退全局接入口令。
+func AgentAccessToken(repo Repository, agentID string) string {
+	if repo == nil || strings.TrimSpace(agentID) == "" {
+		return ""
+	}
+	ag, err := repo.GetAgent(agentID)
+	if err != nil || ag == nil {
+		return ""
+	}
+	return strings.TrimSpace(ag.Token)
 }
 
 // Repository 插件/代理仓储（application 只依赖此接口）。

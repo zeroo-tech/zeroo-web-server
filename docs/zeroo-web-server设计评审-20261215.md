@@ -127,11 +127,12 @@
 - **会坏**：子节点父编号指向不存在的节点，目录树接不上。
 - **改法**：契约定死对外编号一律 20 位国标码（映射优先、否则规则推导）：`BuildCatalog` 区划条目 `DeviceID` 改用 `regionGB`（映射/推导），原始区划码只放 `CivilCode` 字段；节点自身编号与子节点/通道的父编号同口径。
 
-### 18. agent 与主程序接口边界不一致 —— 待办
+### 18. agent 与主程序接口边界不一致 —— 已修
 - **场景**：平台调插件；插件进程重启丢会话。
 - **现在**：平台出站调插件用全局口令而不是该 agent 的独占口令；探活不区分错误类型都补登录（`IsNotLoggedIn` 已实现未用）；补订阅异步发出、失败仅日志、下轮不补。
 - **会坏**：凭据不对称；真离线时反复登录有锁号风险；插件重启后订阅丢失找不回。
 - **改法**：出站统一用 agent 独占口令；探活只对“未登录”补登录；补订阅可重试/落状态由探活对账。
+- **落地**：`port.IPCClientFactory.For(endpoint, agentToken)` 带所属 agent 独占口令（`plugin.AgentAccessToken`，未签发回退接入口令），插件接入/事件订阅/预览取流所有出站调用统一；`agent.SetState` 控制调用改用 `ag.Token`。探活 `probeDevice` 仅在 `port.IsNotLoggedIn` 时补登录，其它错误直接置离线。补订阅新增 `event.SubStatusPending`：会话恢复把订阅置 `pending` 并清 `remote_id` 后尝试下发，失败保留 `pending`，每轮在线探活经 `eventsub.ReconcileDevice` 重试（状态落库，平台重启可接上）。
 
 ### 19. 边缘网关：一 agent 多插件三个卡点 —— 待办
 - **场景**：一个 agent 挂多个设备接入插件；或同一设备既被插件管又走 GB 上报。

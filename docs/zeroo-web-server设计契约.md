@@ -197,7 +197,7 @@
 - `cycle_sec INT`（GB SUBSCRIBE 有效期/刷新周期，默认 60）
 - `interval_sec INT`（mobile_position 上报间隔，默认 0）
 - `remote_id VARCHAR(128)`（GB Call-ID / ONVIF SubscriptionReference）
-- `status VARCHAR(16)`（active/expired/error）
+- `status VARCHAR(16)`（active/pending/ended/error；`pending` = 插件重启丢会话后待重新下发，探活对账重试直至成功）
 - `last_error VARCHAR(500)`、`last_notify BIGINT`（ms）、`expire_at BIGINT`（ms）
 - `create_time/update_time VARCHAR(50)`
 - 唯一键 `uk_sub_device_kind (device_id, kind)`；索引 `(device_id)`。
@@ -457,8 +457,9 @@
 - 事件：**事件订阅**（术语与 GB/ONVIF 统一，不用「布防/撤防」）下发 MQTT / 对象存储凭据给插件；插件发布 `zws.event.v1` 到 `<prefix>/<deviceInternalCode>`；平台 `infrastructure/adapter/mqttbus` 订阅后由 `pluginaccess.EventHandler` 解析信封，交统一事件入库写入 `zws_event`（`source='plugin'`）+ 同事务投影 `zws_alarm`（`alarm_eligible`）。
 - **会话保持与心跳**：插件进程只在内存里维护设备登录会话（`Login` 后才有），agent/server 重启即全部丢失；而插件设备没有协议层心跳。因此：
   - **周期探活**：平台每 30s 对启用中的插件设备发一次 `ListChannels` 探活，可达即刷新在线与 `zws_access_binding.last_seen`（设备列表「最近心跳」）；插件离线或探活失败置设备离线，杜绝「已下线仍显示在线」。
-  - **补登录**：探活/订阅/预览等 RPC 返回 `DEVICE_UNREACHABLE: device not logged in`（= 插件重启丢会话）时，用绑定 `config_json.driverParams` 补一次 `Login` 后重试；只在「未登录」时补，设备真正离线时不反复登录（避免相机账号锁定）。
-  - **补订阅**：补登录成功后，把库里 `enabled` 的插件事件订阅重新下发（插件侧订阅随重启一并丢失）。
+  - **补登录**：探活/订阅/预览等 RPC 返回 `DEVICE_UNREACHABLE: device not logged in`（= 插件重启丢会话）时，用绑定 `config_json.driverParams` 补一次 `Login` 后重试；只在「未登录」时补，其它探活错误（设备真正离线）直接置离线、不反复登录（避免相机账号锁定）。
+  - **补订阅**：补登录成功后，把库里 `enabled` 的插件事件订阅置 `status=pending`（清 `remote_id`）并重新下发；下发失败保持 `pending`，每轮探活对账继续重试直至成功（状态落库，平台重启后仍能接上）。
+  - **鉴权边界**：agent → 平台上报带 `X-Agent-Token`（该 agent 独占口令；首次接入可用全局接入口令换取/吊销后重换）；平台 → agent 出站调用（插件启停控制、插件 IPC 反代）同样携带该插件所属 agent 的独占口令，未签发时回退全局接入口令——入站与出站同一凭据口径。
   - 删除插件设备时先 `Logout` 释放插件侧会话（失败不影响删除）。
 
 ### 3. ER 图

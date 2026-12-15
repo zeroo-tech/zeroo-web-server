@@ -11,6 +11,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"zweb-server/internal/domain/channel"
@@ -33,15 +34,28 @@ type Service struct {
 	devices  device.Repository
 	channels channel.Repository
 	factory  port.IPCClientFactory
-	// onRelogin 会话恢复（补登录成功）后的回调：重新下发已启用的事件订阅等。
-	onRelogin func(ctx context.Context, deviceID int64) error
+	// onRelogin 探活后对账回调（sessionLost=true 表示刚补登录、会话恢复）：
+	// 补下发已启用的事件订阅等。回调按库里的订阅状态判断是否需下发，失败留待下轮探活。
+	onRelogin func(ctx context.Context, deviceID int64, sessionLost bool) error
+
+	// rearming 防止同一设备的补订阅回调并发重入（上一轮还没跑完则跳过本轮）。
+	rearmMu  sync.Mutex
+	rearming map[int64]bool
 }
 
 // probeTimeout 单台设备一次探活的超时（ListChannels 是轻量请求）。
 const probeTimeout = 8 * time.Second
 
 func NewService(plugins plugin.Repository, devices device.Repository, channels channel.Repository, factory port.IPCClientFactory) *Service {
-	return &Service{plugins: plugins, devices: devices, channels: channels, factory: factory}
+	return &Service{
+		plugins: plugins, devices: devices, channels: channels, factory: factory,
+		rearming: map[int64]bool{},
+	}
+}
+
+// client 按插件所属 agent 的独占口令创建 IPC 客户端（出站与入站同一凭据口径）。
+func (s *Service) client(pl *plugin.Plugin) port.IPCClient {
+	return s.factory.For(pl.Endpoint, plugin.AgentAccessToken(s.plugins, pl.AgentID))
 }
 
 // CreatePluginDevice 经插件登录 + 取通道，创建设备/绑定/通道（幂等：绑定已存在则拒绝）。
@@ -64,7 +78,7 @@ func (s *Service) CreatePluginDevice(ctx context.Context, in port.PluginCreateIn
 		return nil, ErrDeviceExists
 	}
 
-	client := s.factory.For(pl.Endpoint)
+	client := s.client(pl)
 	info, err := client.Login(ctx, deviceUID, in.Params)
 	if err != nil {
 		return nil, err
@@ -176,7 +190,7 @@ func (s *Service) SyncPluginDevice(ctx context.Context, deviceID int64) error {
 	if err != nil || dev == nil {
 		return ErrPluginOffline
 	}
-	client := s.factory.For(pl.Endpoint)
+	client := s.client(pl)
 	if _, err := client.Login(ctx, b.ExternalID, port.DriverParams(b.ConfigJSON)); err != nil {
 		return err
 	}
@@ -202,7 +216,7 @@ func (s *Service) ReleasePluginDevice(ctx context.Context, deviceID int64) error
 	if err != nil || pl == nil || !pl.Online || pl.Endpoint == "" {
 		return nil
 	}
-	return s.factory.For(pl.Endpoint).Logout(ctx, b.ExternalID)
+	return s.client(pl).Logout(ctx, b.ExternalID)
 }
 
 // EnsureLogin 确保插件侧已登录该设备：插件/agent 重启会丢失插件进程内存里的
@@ -223,7 +237,7 @@ func (s *Service) EnsureLogin(ctx context.Context, deviceID int64) error {
 	if pl == nil || !pl.Online || pl.Endpoint == "" {
 		return ErrPluginOffline
 	}
-	if _, err := s.factory.For(pl.Endpoint).Login(ctx, b.ExternalID, port.DriverParams(b.ConfigJSON)); err != nil {
+	if _, err := s.client(pl).Login(ctx, b.ExternalID, port.DriverParams(b.ConfigJSON)); err != nil {
 		return err
 	}
 	s.markOnline(deviceID, pl.Endpoint)
@@ -236,8 +250,9 @@ func (s *Service) markOnline(deviceID int64, endpoint string) {
 	_ = s.devices.SetBindingState(deviceID, endpoint, device.StatusOn, time.Now().UnixMilli())
 }
 
-// SetReloginHook 注入「会话恢复后」回调（main 装配时挂事件订阅补下发）。
-func (s *Service) SetReloginHook(fn func(ctx context.Context, deviceID int64) error) {
+// SetReloginHook 注入探活后对账回调（main 装配时挂事件订阅补下发）。
+// 回调在每台在线插件设备探活成功后都会调用；sessionLost 标记本次是否刚补登录。
+func (s *Service) SetReloginHook(fn func(ctx context.Context, deviceID int64, sessionLost bool) error) {
 	s.onRelogin = fn
 }
 
@@ -268,26 +283,27 @@ func (s *Service) probeDevice(parent context.Context, d *device.Device) {
 		log.Printf("插件设备探活：解析插件失败 device=%d: %v", d.ID, err)
 		return
 	}
-	online, relogged := false, false
+	online, sessionLost := false, false
 	if pl != nil && pl.Online && pl.Endpoint != "" {
 		probeCtx, cancel := context.WithTimeout(parent, probeTimeout)
-		_, perr := s.factory.For(pl.Endpoint).ListChannels(probeCtx, b.ExternalID)
+		_, perr := s.client(pl).ListChannels(probeCtx, b.ExternalID)
 		cancel()
-		if perr == nil {
+		switch {
+		case perr == nil:
 			online = true
-		} else {
-			// 探活失败有两种：插件重启丢了会话（未登录，需补登录），或设备真正离线
-			// （插件经 SDK 实探设备失败）。两者都先尝试补登录：设备恢复后登录成功即
-			// 在线；设备仍离线时登录也会失败，置离线。登录到离线设备是一次连接失败
-			// （非密码错误），不会触发相机账号锁定，故可安全重试。
+		case port.IsNotLoggedIn(perr):
+			// 插件重启丢了内存里的登录会话：用绑定参数补登录一次即恢复。
+			// 只对「未登录」补登录；设备真正离线等错误不补，避免反复登录触发相机账号锁定。
 			loginCtx, lcancel := context.WithTimeout(parent, 3*probeTimeout)
 			e := s.EnsureLogin(loginCtx, d.ID)
 			lcancel()
 			if e == nil {
-				online, relogged = true, true
+				online, sessionLost = true, true
 			} else {
 				log.Printf("插件设备探活失败 device=%d name=%s: %v / 补登录: %v", d.ID, d.Name, perr, e)
 			}
+		default:
+			log.Printf("插件设备探活失败 device=%d name=%s: %v", d.ID, d.Name, perr)
 		}
 	}
 	if online != d.Online {
@@ -302,15 +318,33 @@ func (s *Service) probeDevice(parent context.Context, d *device.Device) {
 		return
 	}
 	_ = s.devices.TouchLastSeen(d.ID, time.Now().UnixMilli())
-	if relogged && s.onRelogin != nil {
-		go func(id int64) {
-			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := s.onRelogin(rctx, id); err != nil {
-				log.Printf("插件设备会话恢复后补订阅失败 device=%d: %v", id, err)
-			}
-		}(d.ID)
+	if s.onRelogin != nil {
+		s.reconcileRearm(d.ID, sessionLost)
 	}
+}
+
+// reconcileRearm 探活后对账补订阅（异步、单飞）：会话恢复或库里有待补下发的订阅
+// 时由回调重新下发；失败由库里 pending 状态留待下一轮探活重试。
+func (s *Service) reconcileRearm(deviceID int64, sessionLost bool) {
+	s.rearmMu.Lock()
+	if s.rearming[deviceID] {
+		s.rearmMu.Unlock()
+		return
+	}
+	s.rearming[deviceID] = true
+	s.rearmMu.Unlock()
+	go func() {
+		defer func() {
+			s.rearmMu.Lock()
+			delete(s.rearming, deviceID)
+			s.rearmMu.Unlock()
+		}()
+		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := s.onRelogin(rctx, deviceID, sessionLost); err != nil {
+			log.Printf("插件设备补订阅失败 device=%d（下轮探活重试）: %v", deviceID, err)
+		}
+	}()
 }
 
 // RunProbe 后台周期探活（ctx 结束即退出）。

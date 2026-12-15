@@ -65,7 +65,7 @@ func (s *Service) SetSubscription(ctx context.Context, deviceID int64, kind stri
 	if pl == nil || !pl.Online || pl.Endpoint == "" {
 		return nil, ErrPluginOffline
 	}
-	client := s.factory.For(pl.Endpoint)
+	client := s.factory.For(pl.Endpoint, plugin.AgentAccessToken(s.plugins, pl.AgentID))
 
 	if !enabled {
 		if cur, _ := s.events.GetSubscription(deviceID, kind); cur != nil && cur.RemoteID != "" {
@@ -149,9 +149,13 @@ func (s *Service) SetSubscription(ctx context.Context, deviceID int64, kind stri
 	return s.events.GetSubscription(deviceID, kind)
 }
 
-// RearmDevice 插件会话恢复（补登录成功）后补订阅：插件重启时其侧订阅状态
-// 一并丢失，平台库里 enabled 的订阅需要重新下发才能继续收到事件。
-func (s *Service) RearmDevice(ctx context.Context, deviceID int64) error {
+// ReconcileDevice 探活后对账插件事件订阅：
+//   - sessionLost=true（插件重启丢会话、已补登录）：插件侧订阅随重启丢失，
+//     把库里 enabled 的订阅置 pending（清 remote_id）后重新下发；
+//   - sessionLost=false：只重试仍为 pending 的订阅。
+//
+// 下发失败保持 pending，下一轮探活继续重试（状态落库，平台重启后也能接上）。
+func (s *Service) ReconcileDevice(ctx context.Context, deviceID int64, sessionLost bool) error {
 	cur, err := s.events.GetSubscription(deviceID, event.SubEvent)
 	if err != nil {
 		return err
@@ -159,6 +163,23 @@ func (s *Service) RearmDevice(ctx context.Context, deviceID int64) error {
 	if cur == nil || !cur.Enabled {
 		return nil
 	}
-	_, err = s.SetSubscription(ctx, deviceID, event.SubEvent, true)
-	return err
+	if sessionLost {
+		cur.RemoteID = ""
+		cur.Status = event.SubStatusPending
+		cur.LastError = ""
+		cur.UpdateTime = time.Now().Format(timeLayout)
+		if err := s.events.UpsertSubscription(cur); err != nil {
+			return err
+		}
+	} else if cur.Status != event.SubStatusPending {
+		return nil
+	}
+	if _, err := s.SetSubscription(ctx, deviceID, event.SubEvent, true); err != nil {
+		cur.Status = event.SubStatusPending
+		cur.LastError = err.Error()
+		cur.UpdateTime = time.Now().Format(timeLayout)
+		_ = s.events.UpsertSubscription(cur)
+		return err
+	}
+	return nil
 }

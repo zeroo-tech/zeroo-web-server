@@ -227,7 +227,12 @@ func (s *Service) SetState(ctx context.Context, agentID, pluginID, action string
 	if p == nil {
 		return ErrPluginNotFound
 	}
-	if _, err := s.caller.Action(ctx, ag.Endpoint, s.token, pluginID, action); err != nil {
+	// 出站用该 agent 的独占口令（与 agent 校验口径一致）；尚无独占口令时回退接入口令。
+	token := strings.TrimSpace(ag.Token)
+	if token == "" {
+		token = s.token
+	}
+	if _, err := s.caller.Action(ctx, ag.Endpoint, token, pluginID, action); err != nil {
 		return err
 	}
 	desired := plugin.DesiredEnabled

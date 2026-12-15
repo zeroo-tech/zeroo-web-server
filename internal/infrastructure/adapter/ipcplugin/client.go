@@ -17,7 +17,8 @@ import (
 	"zweb-server/internal/domain/port"
 )
 
-// Factory 按插件 endpoint 创建客户端。
+// Factory 按插件 endpoint 创建客户端。出站鉴权优先用 agent 独占口令
+// （每次调用按所属 agent 传入），agent 尚无独占口令时回退全局接入口令。
 type Factory struct {
 	token string
 	http  *http.Client
@@ -27,8 +28,12 @@ func NewFactory(token string) *Factory {
 	return &Factory{token: token, http: &http.Client{Timeout: 15 * time.Second}}
 }
 
-func (f *Factory) For(endpoint string) port.IPCClient {
-	return &client{base: strings.TrimRight(strings.TrimSpace(endpoint), "/"), token: f.token, http: f.http}
+func (f *Factory) For(endpoint, agentToken string) port.IPCClient {
+	token := strings.TrimSpace(agentToken)
+	if token == "" {
+		token = f.token
+	}
+	return &client{base: strings.TrimRight(strings.TrimSpace(endpoint), "/"), token: token, http: f.http}
 }
 
 type client struct {

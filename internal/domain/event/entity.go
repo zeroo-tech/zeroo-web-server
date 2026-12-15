@@ -12,8 +12,10 @@ const (
 // 订阅状态。
 const (
 	SubStatusActive = "active"
-	SubStatusEnded  = "ended"
-	SubStatusError  = "error"
+	// SubStatusPending 待重新下发：插件重启丢会话后订阅状态待补下发，探活对账重试直至成功。
+	SubStatusPending = "pending"
+	SubStatusEnded   = "ended"
+	SubStatusError   = "error"
 )
 
 // 报警处置状态。

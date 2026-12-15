@@ -91,8 +91,9 @@ type EventSubscriptionRequest struct {
 }
 
 // IPCClientFactory 按插件实例 endpoint（= agent.endpoint + /plugins/<id>）创建客户端。
+// agentToken 是该插件所属 agent 的独占口令（出站鉴权凭据）；为空时由实现回退全局接入口令。
 type IPCClientFactory interface {
-	For(endpoint string) IPCClient
+	For(endpoint, agentToken string) IPCClient
 }
 
 // DriverParams 从绑定 config_json 中取出插件登录参数（driverParams 字段）。

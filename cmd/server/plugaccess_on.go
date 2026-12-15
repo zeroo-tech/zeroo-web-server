@@ -66,7 +66,7 @@ func (a *pluginPreviewAdapter) client(deviceID int64, instanceID string) (port.I
 	if pl == nil || !pl.Online || pl.Endpoint == "" {
 		return nil, errors.New("插件未在线或不可用")
 	}
-	return a.factory.For(pl.Endpoint), nil
+	return a.factory.For(pl.Endpoint, plugin.AgentAccessToken(a.repo, pl.AgentID)), nil
 }
 
 func (a *pluginPreviewAdapter) Start(ctx context.Context, instanceID string, deviceID int64, externalID, channelKey, stream, role string, push *previewapp.PluginPush) (*previewapp.PluginStream, error) {
@@ -153,9 +153,9 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 	subSvc := eventsubapp.NewService(deviceRepo, channelRepo, repo, eventRepo, infraRepo, factory)
 	accessSvc.SetPluginSubscriber(subSvc)
 
-	// 插件设备心跳：周期探活（补登录 / 刷新在线与最近心跳）；会话恢复后补下发已启用的事件订阅。
-	provisioner.SetReloginHook(func(ctx context.Context, deviceID int64) error {
-		return subSvc.RearmDevice(ctx, deviceID)
+	// 插件设备心跳：周期探活（补登录 / 刷新在线与最近心跳）；探活后对账补下发已启用的事件订阅。
+	provisioner.SetReloginHook(func(ctx context.Context, deviceID int64, sessionLost bool) error {
+		return subSvc.ReconcileDevice(ctx, deviceID, sessionLost)
 	})
 	go provisioner.RunProbe(context.Background(), 30*time.Second)
 

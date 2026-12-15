@@ -445,7 +445,7 @@ CREATE TABLE `zws_event_subscription`
     `cycle_sec`   INT         NOT NULL DEFAULT 60 COMMENT '订阅周期/刷新(s)',
     `interval_sec` INT        NOT NULL DEFAULT 0 COMMENT '上报间隔(s)',
     `remote_id`   VARCHAR(128) DEFAULT NULL COMMENT '协议侧订阅标识',
-    `status`      VARCHAR(16) NOT NULL DEFAULT '' COMMENT 'active/ended/expired/error',
+    `status`      VARCHAR(16) NOT NULL DEFAULT '' COMMENT 'active/pending/ended/expired/error',
     `last_error`  VARCHAR(500) DEFAULT NULL COMMENT '最近错误',
     `last_notify` BIGINT      NOT NULL DEFAULT 0 COMMENT '最近通知(unix ms)',
     `expire_at`   BIGINT      NOT NULL DEFAULT 0 COMMENT '过期(unix ms)',
