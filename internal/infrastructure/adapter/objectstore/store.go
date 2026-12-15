@@ -28,22 +28,26 @@ func New(cfg *infra.ObjectStoreConfig) (*Store, error) {
 	if cfg == nil || !cfg.Enabled {
 		return &Store{enabled: false}, nil
 	}
-	endpoint := normalizeEndpoint(cfg.Endpoint, cfg.UseSSL)
+	hostPort, secure, ok := parseEndpoint(cfg.Endpoint, cfg.UseSSL)
 	bucket := strings.TrimSpace(cfg.Bucket)
-	if endpoint == "" || bucket == "" {
+	if !ok || bucket == "" {
 		return &Store{enabled: false}, nil
 	}
 	opts := &minio.Options{
-		Creds:       credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure:      cfg.UseSSL,
+		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure:       secure,
 		BucketLookup: minio.BucketLookupPath,
 	}
-	cli, err := minio.New(endpoint, opts)
+	cli, err := minio.New(hostPort, opts)
 	if err != nil {
 		return nil, err
 	}
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
 	return &Store{
-		client: cli, endpoint: endpoint, bucket: bucket,
+		client: cli, endpoint: scheme + "://" + hostPort, bucket: bucket,
 		public: strings.TrimRight(strings.TrimSpace(cfg.PublicBase), "/"), enabled: true,
 	}, nil
 }
@@ -103,18 +107,24 @@ func (s *Store) RemoveObject(ctx context.Context, key string) error {
 	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
 }
 
-// normalizeEndpoint 补全 scheme；MinIO 需要 host:port 或 scheme://host:port。
-func normalizeEndpoint(endpoint string, useSSL bool) string {
+// parseEndpoint 把用户填写的 endpoint 规范为 minio-go 需要的 host:port（不带 scheme）。
+// minio-go 会按 Secure 自己补 scheme，若这里再带 scheme 会被解析成 host="http:"、
+// path="//host:port" 而报 "Endpoint url cannot have fully qualified paths."。
+// 端点写了 http(s):// 时以它推断 Secure（优先于配置里的 UseSSL）。
+func parseEndpoint(endpoint string, useSSL bool) (hostPort string, secure bool, ok bool) {
 	e := strings.TrimSpace(endpoint)
 	if e == "" {
-		return ""
+		return "", useSSL, false
 	}
-	if strings.Contains(e, "://") {
-		return strings.TrimRight(e, "/")
+	secure = useSSL
+	if i := strings.Index(e, "://"); i >= 0 {
+		scheme := strings.ToLower(e[:i])
+		secure = scheme == "https"
+		e = e[i+3:]
 	}
-	scheme := "http://"
-	if useSSL {
-		scheme = "https://"
+	e = strings.TrimRight(strings.TrimSpace(e), "/")
+	if e == "" {
+		return "", secure, false
 	}
-	return scheme + strings.TrimRight(e, "/")
+	return e, secure, true
 }
