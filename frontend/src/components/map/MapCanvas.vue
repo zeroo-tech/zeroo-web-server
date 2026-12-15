@@ -120,7 +120,7 @@ export default {
         image: new Icon({
           src: iconSrc(feature.get('deviceType'), online, selected),
           anchor: ICON_ANCHOR,
-          scale: selected ? 1.05 : 0.92
+          scale: selected ? 1.36 : 1.18
         }),
         text: new Text({
           text: feature.get('name') || '',
