@@ -105,6 +105,7 @@
 
 **`zws_channel` 通道**：`internal_code` UK、`gb_code`（函数唯一）、`external_key`（协议侧标识：GB 通道号 / ONVIF 物理视频源 `videoSourceToken` / 插件通道号）、`(device_id, external_key)` 复合唯一（函数唯一，空串按 `NULLIF` 处理，同步幂等的数据库兜底）、`kind`（video_sensor 等）、`online/status`；`device_id` 外键。
 > 归一化：**一个物理视频源 = 一个通道**（ONVIF 同源的多个 profile 不再拆成多个通道）；通道默认名 `<设备名称>_channel_<物理通道号>`（与国标兜底命名一致），用户改名在重同步时保留。
+> 在线联动：**设备置离线时其通道一并置离线**（`online=0/status=OFF`，同事务）；设备恢复后由协议同步回填通道在线状态。通道自身没有心跳，不做独立在线判定。
 > 不变量：通道归属只认 `zws_catalog`（C 切片）；`channel_ext.gb_json` 是协议原始存档，禁止用于归属查询。
 
 **`zws_device_ext` / `zws_channel_ext`**：经纬度、地图层级、PTZ 类型、方位、`gb_json`、`extra_json` 等易变信息（与主表 1:1）。

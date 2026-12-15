@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	domcatalog "zweb-server/internal/domain/catalog"
+	domchannel "zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	"zweb-server/internal/infrastructure/persistence/model"
 )
@@ -200,11 +201,24 @@ func (r *DeviceRepository) ListLocations() ([]*device.Location, error) {
 	return out, nil
 }
 
+// SetOnline 更新设备在线/状态；设备置离线时联动其通道置离线
+// （通道自己不心跳，设备离线后通道仍显示在线会误导列表与目录在线数）。
 func (r *DeviceRepository) SetOnline(id int64, online bool, status string) error {
-	return r.db.Model(&model.Device{}).Where("id = ?", id).Updates(map[string]any{
-		"online": online,
-		"status": status,
-	}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Device{}).Where("id = ?", id).Updates(map[string]any{
+			"online": online,
+			"status": status,
+		}).Error; err != nil {
+			return err
+		}
+		if online {
+			return nil // 通道在线状态由协议同步回填，设备上线不代填
+		}
+		return tx.Model(&model.Channel{}).Where("device_id = ?", id).Updates(map[string]any{
+			"online": false,
+			"status": domchannel.StatusOff,
+		}).Error
+	})
 }
 
 // SetStorageKind 仅更新存储来源（cloud/device）。
@@ -315,16 +329,33 @@ func (r *DeviceRepository) TouchLastSeen(deviceID int64, ts int64) error {
 	return r.db.Model(&model.AccessBinding{}).Where("device_id = ?", deviceID).Update("last_seen", ts).Error
 }
 
-// MarkStaleOffline 将某协议下 online=1 但 last_seen 早于 cutoffMs 的设备置离线。
+// MarkStaleOffline 将某协议下 online=1 但 last_seen 早于 cutoffMs 的设备置离线，
+// 同事务联动把这些设备的通道一并置离线。
 // last_seen>0 兜底：从未上报过心跳的设备（在线标记异常）不会被误判，交由注册/心跳纠正。
 func (r *DeviceRepository) MarkStaleOffline(protocol string, cutoffMs int64) (int64, error) {
-	res := r.db.Exec(
-		`UPDATE zws_device d JOIN zws_access_binding b ON b.device_id = d.id
-		 SET d.online = 0, d.status = ?
-		 WHERE d.online = 1 AND b.protocol = ? AND b.last_seen > 0 AND b.last_seen < ?`,
-		device.StatusOff, protocol, cutoffMs,
-	)
-	return res.RowsAffected, res.Error
+	var affected int64
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		sub := tx.Model(&model.AccessBinding{}).Select("device_id").
+			Where("protocol = ? AND last_seen > 0 AND last_seen < ?", protocol, cutoffMs)
+		var ids []int64
+		if err := tx.Model(&model.Device{}).
+			Where("online = ? AND id IN (?)", true, sub).
+			Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Model(&model.Device{}).Where("id IN ?", ids).
+			Updates(map[string]any{"online": false, "status": device.StatusOff})
+		if res.Error != nil {
+			return res.Error
+		}
+		affected = res.RowsAffected
+		return tx.Model(&model.Channel{}).Where("device_id IN ?", ids).
+			Updates(map[string]any{"online": false, "status": domchannel.StatusOff}).Error
+	})
+	return affected, err
 }
 
 // SetBindingState 更新绑定地址/状态/最近心跳。
