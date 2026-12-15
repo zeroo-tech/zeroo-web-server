@@ -1,0 +1,40 @@
+# 服务配置（按实际环境改下面标出的几处即可）
+
+server:
+  port: 18091
+  mode: debug
+
+# 数据库
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: "cqw881013"
+  database: zws_base
+
+# Redis（可选；host 留空表示未配置）
+redis:
+  host: "127.0.0.1"
+  port: 6379
+  password: "cqw881013"
+
+jwt:
+  secret: "change-me-in-production"   # 生产环境请修改
+  expire_hours: 24
+
+# 播放地址防盗链签名（开启时需同时打开 zmedia-fusion 的 [auth].enable，且 Redis 可用）
+play_sign:
+  enable: true
+  token_ttl_seconds: 300
+  secret_redis_key: "zws:media:play_secret"
+  rotate_hours: 24
+  grace_seconds: 600
+  zms_push_interval_seconds: 60
+
+# 设备代理（默认 local：server 自动拉起并守护 bin/agent/zws-agent，一般不用改）
+agent:
+  mode: local
+  exe: bin/agent/zws-agent
+  config: configs/agent.yaml
+  token: ""
+  args: []
