@@ -364,7 +364,7 @@
 - `start_ms / end_ms / duration_ms / size_bytes BIGINT`（**统一毫秒**，无秒/毫秒混用）
 - `storage_node_id VARCHAR(128)`：所属存储节点标识（`<ip>_<server_id>`）；`status TINYINT`：1 录制中 / 2 正常 / 3 残片
 - `create_time VARCHAR(50)`
-- 约束：`UNIQUE KEY (storage_node_id, channel_key, locator)`（**片段身份必须含节点**：各 ZCS 的槽位号独立编号，离开节点维度会跨节点互相覆盖）；`KEY (channel_id, start_ms)`（天时间轴查询）；`KEY (channel_id, period_key)`（按天聚合）；`KEY (start_ms)`。回放/删除/对账一律按片段的 `storage_node_id` 路由到所属节点，不用“第一台在线节点”。
+- 约束：`UNIQUE KEY (storage_node_id, channel_key, locator(255))`（**片段身份必须含节点**：各 ZCS 的槽位号独立编号，离开节点维度会跨节点互相覆盖；locator 取前 255 字符建唯一索引，utf8mb4 下单键长度上限 3072 字节）；`KEY (channel_id, start_ms)`（天时间轴查询）；`KEY (channel_id, period_key)`（按天聚合）；`KEY (start_ms)`。回放/删除/对账一律按片段的 `storage_node_id` 路由到所属节点，不用“第一台在线节点”。
 
 #### 2.11 G 切片：角色与接入鉴权
 

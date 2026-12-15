@@ -761,7 +761,7 @@ CREATE TABLE `zws_cloud_record`
     `status`           TINYINT      NOT NULL DEFAULT 2 COMMENT '1 录制中 / 2 正常 / 3 残片',
     `create_time`      VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_node_channel_locator` (`storage_node_id`, `channel_key`, `locator`),
+    UNIQUE KEY `uk_node_channel_locator` (`storage_node_id`, `channel_key`, `locator`(255)),
     KEY `idx_channel_time` (`channel_id`, `start_ms`),
     KEY `idx_channel_period` (`channel_id`, `period_key`),
     KEY `idx_start_ms` (`start_ms`)
