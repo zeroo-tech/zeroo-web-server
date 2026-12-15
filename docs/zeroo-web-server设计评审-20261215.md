@@ -134,10 +134,11 @@
 - **改法**：出站统一用 agent 独占口令；探活只对“未登录”补登录；补订阅可重试/落状态由探活对账。
 - **落地**：`port.IPCClientFactory.For(endpoint, agentToken)` 带所属 agent 独占口令（`plugin.AgentAccessToken`，未签发回退接入口令），插件接入/事件订阅/预览取流所有出站调用统一；`agent.SetState` 控制调用改用 `ag.Token`。探活 `probeDevice` 仅在 `port.IsNotLoggedIn` 时补登录，其它错误直接置离线。补订阅新增 `event.SubStatusPending`：会话恢复把订阅置 `pending` 并清 `remote_id` 后尝试下发，失败保留 `pending`，每轮在线探活经 `eventsub.ReconcileDevice` 重试（状态落库，平台重启可接上）。
 
-### 19. 边缘网关：一 agent 多插件三个卡点 —— 待办
+### 19. 边缘网关：一 agent 多插件三个卡点 —— 部分已修（②待拍板）
 - **场景**：一个 agent 挂多个设备接入插件；或同一设备既被插件管又走 GB 上报。
 - **现在**：agent→插件→设备两层关系正确（复用统一资产表），但：① 绑定唯一键未带插件实例（第 2 条）；② 设备↔绑定 1:1，不能多协议接入并存；③ 插件能力不投影统一能力表（第 11 条）。
 - **改法**：先修 2、11；第 ② 点待拍板。
+- **落地**：① 已按第 2 条拍板收敛（`instance_id/plugin_instance_id` 统一 32 位截断，绑定唯一键保持 `(protocol, external_id)`、`deviceUID=ip:port` 跨实例撞车即拒）；③ 已按第 11 条落地（插件 manifest 能力 ∩ 协议矩阵推演后写 `zws_capability`）。② 设备↔绑定仍为 1:1（`zws_access_binding.device_id` 唯一），是否改 1:N 待拍板。
 
 ## 三、待拍板
 
