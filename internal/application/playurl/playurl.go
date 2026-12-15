@@ -1,9 +1,10 @@
 // Package playurl 是播放地址拼装的唯一出口：直播 / 设备侧回放 / 云端回放三类地址
 // 都在这里生成，并对需要验签的流追加防盗链签名（token/exp）。
 //
-// 签名的生效范围：ZMS 拉流的直播与设备侧回放（密钥经 media 节点下发到 ZMS）。
-// ZCS 云端回放没有验签实现（closed/storage 源码无鉴权），因此云端地址不追加 token/exp，
-// 由平台网络边界保护；这一点在 CloudPlaybackURLs / CloudPlayBase 的注释里写明。
+// 签名的生效范围：所有经流媒体节点（ZMS/ZCS 统一的 ZMF 节点）出流的播放地址，
+// 包括直播、设备侧回放与云端回放——ZMF 核心对 PLAY 统一按 app/stream 做 HMAC 验签，
+// 不带 token/exp 会被回 403。因此直播 / 设备侧回放 / 云端回放三类地址都要追加签名。
+// 唯一例外是 CloudPlayBase（按槽位拼接的基址，无法预知 stream 名，不签名，当前 Web 端未接线播放）。
 //
 // 时间单位约定：平台 API 一律毫秒；URL 参数里 RTSP 的 start= 用毫秒（ZCS 约定），
 // FLV 的 start=/end= 用秒（ZMS/ZCS FLV 路由约定），换算只在具备必要信息的调用方完成。
@@ -57,16 +58,18 @@ func StreamPlaybackURLs(n Node, app, stream string) map[string]string {
 	}
 }
 
-// CloudPlaybackURLs 云端回放地址（ZCS VOD 源，不签名，见包注释）。
+// CloudPlaybackURLs 云端回放地址（ZCS/ZMF VOD 源，与直播同样按 app/stream 验签）。
 // offsetMs 为片段内起播偏移，remainMs 为剩余时长：RTSP 的 start 用毫秒，FLV 的 start/end 用秒。
 func CloudPlaybackURLs(n Node, app, stream string, offsetMs, remainMs int64) (rtsp, flv string) {
-	rtsp = fmt.Sprintf("%s/%s/%s?start=%d", n.rtspBase(), app, stream, offsetMs)
-	flv = fmt.Sprintf("%s/%s/%s.flv?start=%d&end=%d",
-		n.httpBase(), app, stream, offsetMs/1000, (offsetMs+remainMs)/1000)
+	rtsp = Append(fmt.Sprintf("%s/%s/%s?start=%d", n.rtspBase(), app, stream, offsetMs), app, stream)
+	flv = Append(fmt.Sprintf("%s/%s/%s.flv?start=%d&end=%d",
+		n.httpBase(), app, stream, offsetMs/1000, (offsetMs+remainMs)/1000), app, stream)
 	return rtsp, flv
 }
 
-// CloudPlayBase 云端片段播放入口基址（不签名）：前端按 `_<slot>.flv?start=&end=` 自行拼接。
+// CloudPlayBase 云端片段播放入口基址（不签名，当前 Web 端未接线播放）：前端按
+// `_<slot>.flv?start=&end=` 自行拼接。基址无法预知槽位对应的 stream 名，故无法在此签名；
+// 若后续接线 Web 播放，需改为下发带签名的完整片段地址（如 CloudPlaybackURLs）。
 func CloudPlayBase(n Node, channelKey string) string {
 	return fmt.Sprintf("%s/playback/%s", n.httpBase(), channelKey)
 }
