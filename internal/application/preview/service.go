@@ -17,7 +17,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,6 +60,8 @@ const (
 	healMaxDelay      = 60 * time.Second
 	deviceOfflineWait = 15 * time.Second // 设备离线时暂停重试的间隔
 	callTimeout       = 8 * time.Second
+	// nodeSwitchFails 同一会话在当前媒体节点上连续自愈失败达到该次数才换节点。
+	nodeSwitchFails = 3
 )
 
 // MediaClient 媒体节点操作（ZMS WebAPI），由 infrastructure 实现。
@@ -463,18 +468,28 @@ func (s *Service) inspect(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
-	// 若存在会话，汇总查询一次 ZMS 运行态（一个在线节点）。
-	var stats map[string]domainmedia.StreamStat
-	if node, err := s.pickNode(); err == nil {
+	// 汇总所有在线媒体节点的流运行态（多节点：按会话所属节点取各自统计）。
+	statsByNode := make(map[int64]map[string]domainmedia.StreamStat)
+	nodes, nerr := s.nodes.ListMediaServers()
+	if nerr != nil {
+		log.Printf("[preview] 巡检查询媒体节点列表失败（跳过本轮判定）: %v", nerr)
+		return
+	}
+	for _, node := range nodes {
+		if node == nil || !node.Online || node.HTTPPort <= 0 {
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
 		st, err := s.media.StreamStats(cctx, node.IP, node.HTTPPort, node.Secret, liveApp)
 		cancel()
-		if err == nil {
-			stats = st
-		} else {
-			log.Printf("[preview] 巡检查询 ZMS 失败（跳过本轮判定）: %v", err)
-			return
+		if err != nil {
+			log.Printf("[preview] 巡检查询 ZMS 失败（跳过该节点）: node=%s err=%v", node.IP, err)
+			continue
 		}
+		statsByNode[node.ID] = st
+	}
+	if len(statsByNode) == 0 {
+		return
 	}
 
 	now := time.Now().UnixMilli()
@@ -497,7 +512,7 @@ func (s *Service) inspect(ctx context.Context) {
 			continue
 		}
 
-		st, ok := stats[sess.stream]
+		st, ok := statsByNode[sess.node.ID][sess.stream]
 		if ok {
 			sess.lastSeenAt = now
 			if st.GopCount > sess.lastGop {
@@ -571,6 +586,47 @@ func (s *Service) triggerHeal(stream string) {
 	go s.heal(sess)
 }
 
+// maybeSwitchNode 自愈时决定是否换媒体节点：当前节点离线/不可用，或同一会话连续自愈
+// 失败达到 nodeSwitchFails 次。换节点后清空旧节点残留，并把 sess.node 指向新节点；
+// 心跳/起播返回的地址随 sess.node 变化，前端据心跳响应自动切播。
+// 只在会话内保持亲和：正常时（未达阈值且节点在线）不换。
+func (s *Service) maybeSwitchNode(sess *session, fails int) bool {
+	needSwitch := fails >= nodeSwitchFails
+	if !needSwitch {
+		if n, err := s.nodes.GetMediaServer(sess.node.ID); err != nil || n == nil || !n.Online || n.HTTPPort <= 0 {
+			needSwitch = true
+		}
+	}
+	if !needSwitch {
+		return false
+	}
+	alt, err := s.pickNodeFor(sess.stream, sess.node.ID)
+	if err != nil || alt == nil || alt.ID == sess.node.ID {
+		return false
+	}
+	s.mu.Lock()
+	old := sess.node
+	oldProxy := sess.proxyKey
+	sess.node = *alt
+	sess.proxyKey = ""
+	sess.healFails = 0
+	sess.healthy = false
+	sess.lastSeenAt = 0
+	sess.lastProgBytes = 0
+	sess.lastProgAt = 0
+	sess.lastDataAt = 0
+	sess.createdAt = time.Now().UnixMilli()
+	s.mu.Unlock()
+	log.Printf("[preview] 媒体节点切换：stream=%s %s(%s) → %s(%s)", sess.stream, old.Name, old.IP, alt.Name, alt.IP)
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	if sess.protocol == device.ProtocolPlugin && s.plugin != nil {
+		_ = s.plugin.Stop(ctx, sess.pluginInstID, sess.deviceID, sess.pluginExtID, sess.pluginChKey, sess.stream)
+	}
+	_ = s.closeRemote(ctx, old, sess.protocol, sess.stream, oldProxy)
+	return true
+}
+
 // heal 重建一路流（保持流名不变，播放地址不变）。
 func (s *Service) heal(sess *session) {
 	s.mu.Lock()
@@ -589,6 +645,10 @@ func (s *Service) heal(sess *session) {
 	}
 
 	var err error
+	switched := s.maybeSwitchNode(sess, fails)
+	if switched {
+		fails = 0
+	}
 	switch sess.protocol {
 	case device.ProtocolGB28181:
 		err = s.healGB(sess)
@@ -687,7 +747,7 @@ func (s *Service) healPlugin(sess *session) error {
 
 // create 按协议新建一路流（不含引用计数与等待）。
 func (s *Service) create(ctx context.Context, dev *device.Device, binding *device.Binding, ch *channel.Channel, role, stream string) (*session, error) {
-	node, err := s.pickNode()
+	node, err := s.pickNodeFor(stream, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1015,35 +1075,91 @@ func (s *Service) HasSession(channelID int64) bool {
 }
 
 // AliveStreams 返回当前在 ZMS 上有数据的 live 流名集合（录制看护器判断源流存活用）。
+// 多节点：汇总全部在线媒体节点的统计（流可能落在任意节点）。
 func (s *Service) AliveStreams(ctx context.Context) (map[string]bool, error) {
-	node, err := s.pickNode()
-	if err != nil {
-		return nil, err
-	}
-	stats, err := s.media.StreamStats(ctx, node.IP, node.HTTPPort, node.Secret, liveApp)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(stats))
-	for name, st := range stats {
-		if st.BytesSpeed > 0 {
-			out[name] = true
-		}
-	}
-	return out, nil
-}
-
-func (s *Service) pickNode() (*domainmedia.MediaServer, error) {
 	nodes, err := s.nodes.ListMediaServers()
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		if n.Online && n.HTTPPort > 0 {
-			return n, nil
+	out := make(map[string]bool)
+	okNodes := 0
+	for _, node := range nodes {
+		if node == nil || !node.Online || node.HTTPPort <= 0 {
+			continue
+		}
+		stats, err := s.media.StreamStats(ctx, node.IP, node.HTTPPort, node.Secret, liveApp)
+		if err != nil {
+			log.Printf("[preview] 查询媒体节点流列表失败 node=%s: %v", node.IP, err)
+			continue
+		}
+		okNodes++
+		for name, st := range stats {
+			if st.BytesSpeed > 0 {
+				out[name] = true
+			}
 		}
 	}
-	return nil, ErrNoMediaNode
+	if okNodes == 0 {
+		return nil, ErrNoMediaNode
+	}
+	return out, nil
+}
+
+// pickNode 选一台在线媒体节点（用于不绑定流的回收/兜底场景）。
+func (s *Service) pickNode() (*domainmedia.MediaServer, error) {
+	return s.pickNodeFor("", 0)
+}
+
+// pickNodeFor 选在线媒体节点（负载均衡 + 亲和）：
+//   - 以本进程活动会话数最少者优先；
+//   - 并列时按 (stream, 节点 id) 哈希打散，同一路流稳定落在同一节点；
+//   - 节点必须在线且 HTTP 端口有效；excludeID>0 时尽量避开（自愈换节点用）。
+func (s *Service) pickNodeFor(stream string, excludeID int64) (*domainmedia.MediaServer, error) {
+	nodes, err := s.nodes.ListMediaServers()
+	if err != nil {
+		return nil, err
+	}
+	load := make(map[int64]int, len(nodes))
+	s.mu.Lock()
+	for _, sess := range s.sessions {
+		load[sess.node.ID]++
+	}
+	s.mu.Unlock()
+	cand := make([]*domainmedia.MediaServer, 0, len(nodes))
+	for _, n := range nodes {
+		if n != nil && n.Online && n.HTTPPort > 0 {
+			cand = append(cand, n)
+		}
+	}
+	if excludeID > 0 && len(cand) > 1 {
+		rest := make([]*domainmedia.MediaServer, 0, len(cand))
+		for _, n := range cand {
+			if n.ID != excludeID {
+				rest = append(rest, n)
+			}
+		}
+		if len(rest) > 0 {
+			cand = rest
+		}
+	}
+	if len(cand) == 0 {
+		return nil, ErrNoMediaNode
+	}
+	sort.SliceStable(cand, func(i, j int) bool {
+		if li, lj := load[cand[i].ID], load[cand[j].ID]; li != lj {
+			return li < lj
+		}
+		return nodeHash(stream, cand[i].ID) < nodeHash(stream, cand[j].ID)
+	})
+	return cand[0], nil
+}
+
+func nodeHash(stream string, nodeID int64) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(stream))
+	_, _ = h.Write([]byte("|"))
+	_, _ = h.Write([]byte(strconv.FormatInt(nodeID, 10)))
+	return h.Sum64()
 }
 
 // liveStream 统一流标识：<设备内码>_<通道内码>（与存储 channel_key 一致）。

@@ -114,6 +114,8 @@ type Repository interface {
 	ListAllPlanChannels() ([]*PlanChannel, error)
 	SetChannelRecState(channelKey string, state int) error
 	SetChannelActiveState(channelKey string, state int) error
+	// SetPlanChannelStorageNode 计划通道迁到另一存储节点（录制节点失效到阈值后换节点用）。
+	SetPlanChannelStorageNode(channelKey, nodeID string) error
 
 	// 云端录像片段（locator 为身份）。
 	UpsertCloudRecord(r *CloudRecord) error

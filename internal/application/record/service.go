@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -284,6 +285,7 @@ type Service struct {
 	playSessions map[int64]playbackSession // 片段id(segmentId) -> 已打开的回放源（供 stop 精确关闭）
 
 	providers map[string]SegmentProvider // storage_kind -> 提供方
+	nodeFails map[string]int             // 计划通道 key -> 当前存储节点连续失败次数（换节点判定）
 
 	now func() time.Time // 便于测试注入；默认 time.Now
 }
@@ -299,7 +301,7 @@ type playbackSession struct {
 
 func NewService(plans domainrecord.Repository, devices device.Repository, channels channel.Repository, nodes domainmedia.Repository, live LiveStreamer, store StorageClient, pb DevicePlayback) *Service {
 	s := &Service{plans: plans, devices: devices, channels: channels, nodes: nodes, live: live, store: store,
-		playSessions: make(map[int64]playbackSession), now: time.Now}
+		playSessions: make(map[int64]playbackSession), nodeFails: make(map[string]int), now: time.Now}
 	s.providers = map[string]SegmentProvider{
 		device.StorageCloud:  cloudProvider{s: s},
 		device.StorageDevice: deviceProvider{devices: devices, pb: pb},
@@ -453,13 +455,22 @@ func (s *Service) Enable(ctx context.Context, deviceID int64) error {
 	if err != nil || dev == nil {
 		return ErrDeviceNotFound
 	}
-	node, err := s.pickStorageNode()
-	if err != nil {
+	if _, err := s.pickStorageNode(); err != nil {
 		return err
 	}
 	chans, _, err := s.channels.ListChannels(deviceID, 1, 10000, "")
 	if err != nil {
 		return err
+	}
+	// 既有计划（保留时段/时区/保留/格式配置）与既有计划通道的存储节点（保持节点亲和）。
+	prev, _ := s.plans.GetPlanByDevice(dev.ID)
+	prevNodeByKey := map[string]string{}
+	if prev != nil {
+		if pchs, err := s.plans.ListPlanChannels(prev.ID); err == nil {
+			for _, pc := range pchs {
+				prevNodeByKey[pc.ChannelKey] = pc.StorageNodeID
+			}
+		}
 	}
 
 	planChs := make([]*domainrecord.PlanChannel, 0, len(chans))
@@ -470,6 +481,17 @@ func (s *Service) Enable(ctx context.Context, deviceID int64) error {
 		}
 		key := liveStream(dev, ch)
 		if key == "" {
+			continue
+		}
+		node, nerr := s.storageNodeForChannel(key, prevNodeByKey[key])
+		if nerr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("通道 %s 无可用存储节点: %w", ch.Name, nerr)
+			}
+			planChs = append(planChs, &domainrecord.PlanChannel{
+				DeviceID: dev.ID, ChannelID: ch.ID, ChannelInternal: ch.InternalCode, ChannelKey: key,
+				RecState: domainrecord.RecStateError,
+			})
 			continue
 		}
 		state := domainrecord.RecStateRecording
@@ -485,14 +507,15 @@ func (s *Service) Enable(ctx context.Context, deviceID int64) error {
 				firstErr = fmt.Errorf("通道 %s 启动录制失败: %w", ch.Name, e)
 			}
 		}
+		if state == domainrecord.RecStateRecording {
+			s.resetNodeFailure(key)
+		}
 		planChs = append(planChs, &domainrecord.PlanChannel{
 			DeviceID: dev.ID, ChannelID: ch.ID, ChannelInternal: ch.InternalCode, ChannelKey: key,
 			StorageNodeID: node.NodeID, RecState: state,
 		})
 	}
 
-	// 保留既有计划的时段/时区/保留/格式配置（重新启用不应把"按时段"冲回"连续"）。
-	prev, _ := s.plans.GetPlanByDevice(dev.ID)
 	plan, err := s.plans.UpsertPlan(&domainrecord.Plan{
 		DeviceID: dev.ID, DeviceInternal: dev.InternalCode, DeviceGBCode: dev.GBCode,
 		Mode: prevMode(prev), TimeZone: prevTimeZone(prev),
@@ -526,17 +549,18 @@ func (s *Service) Disable(ctx context.Context, deviceID int64) error {
 	if plan == nil {
 		return nil
 	}
-	node, _ := s.pickStorageNode()
 	chs, err := s.plans.ListPlanChannels(plan.ID)
 	if err != nil {
 		return err
 	}
 	for _, c := range chs {
-		if node != nil {
+		// 按计划通道记录的存储节点停止录制（分布式部署下各通道可能落在不同节点）。
+		if node, nerr := s.storageNodeByID(c.StorageNodeID); nerr == nil && node != nil {
 			_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
 		}
 		_ = s.live.StopLive(ctx, c.ChannelID)
 		_ = s.plans.SetChannelRecState(c.ChannelKey, domainrecord.RecStateIdle)
+		s.resetNodeFailure(c.ChannelKey)
 	}
 	return s.plans.SetPlanEnabled(deviceID, false)
 }
@@ -707,23 +731,29 @@ func (s *Service) Reconcile(ctx context.Context) {
 		scheds, _ := s.plans.ListSchedules(p.ID)
 		shouldRecord := scheduleShouldRecordAt(p, scheds, s.now())
 		for _, c := range chs {
-			// 通道录制归属节点：按计划通道记录的存储节点路由，未记录时回退首台在线节点。
-			node, err := s.storageNodeByID(c.StorageNodeID)
-			if err != nil {
-				continue // 无可用存储节点：本轮保持状态
-			}
-			running, ok := runningFor(node)
-			if !ok {
-				continue // 该节点 ZCS 不可达：本轮不动
-			}
 			// 写回"计划应录"状态，供页面区分"计划该录 vs 实际在录"。
 			s.setActiveState(c.ChannelKey, c.ActiveState, boolToInt(shouldRecord))
 			// 不在时段内：若正在录则停止（边沿：从未录到不录）。
 			if !shouldRecord {
-				if running[c.ChannelKey] {
-					_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
+				if node, err := s.storageNodeByID(c.StorageNodeID); err == nil && node != nil {
+					if running, ok := runningFor(node); ok && running[c.ChannelKey] {
+						_ = s.store.RecordStop(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey)
+					}
 				}
 				s.setState(c.ChannelKey, c.RecState, domainrecord.RecStateIdle)
+				continue
+			}
+			// 通道录制归属节点：按计划通道记录的存储节点路由（保持亲和）；
+			// 节点离线/失效或在该节点连续失败到阈值才迁到另一节点并落库。
+			node := s.channelRecordNode(c)
+			if node == nil {
+				s.setState(c.ChannelKey, c.RecState, domainrecord.RecStateError)
+				continue
+			}
+			running, ok := runningFor(node)
+			if !ok {
+				// 该节点 ZCS 不可达：本轮不动；连续失败到阈值同样换节点。
+				s.failoverChannelNode(c, node)
 				continue
 			}
 			// 1) 源流不存活，或本进程未跟踪该会话（重启后）：交给预览看护器/EnsureLive 重建，
@@ -739,13 +769,68 @@ func (s *Service) Reconcile(ctx context.Context) {
 				rtsp, e := s.live.EnsureLive(ctx, c.ChannelID)
 				if e != nil || s.store.RecordStart(ctx, node.IP, node.HTTPPort, node.Secret, c.ChannelKey, rtsp) != nil {
 					s.setState(c.ChannelKey, c.RecState, domainrecord.RecStateError)
+					s.failoverChannelNode(c, node)
 					continue
 				}
 			}
 			// 3) 流存活且任务在：正常录制。
+			s.resetNodeFailure(c.ChannelKey)
 			s.setState(c.ChannelKey, c.RecState, domainrecord.RecStateRecording)
 		}
 	}
+}
+
+// channelRecordNode 返回计划通道本次录制的存储节点：
+//   - 已记录节点且在线可用 → 原节点（亲和）；
+//   - 未记录节点（旧数据）→ 立即选节点并落库；
+//   - 已记录节点离线/不可用 → 连续失败到阈值才迁到另一节点并落库，未到阈值返回 nil（本轮跳过）。
+func (s *Service) channelRecordNode(c *domainrecord.PlanChannel) *domainmedia.StorageNode {
+	if c.StorageNodeID == "" {
+		n, err := s.pickStorageNodeFor(c.ChannelKey, "")
+		if err != nil {
+			return nil
+		}
+		if err := s.plans.SetPlanChannelStorageNode(c.ChannelKey, n.NodeID); err == nil {
+			c.StorageNodeID = n.NodeID
+		}
+		return n
+	}
+	if n, err := s.nodes.GetStorageNodeByNodeID(c.StorageNodeID); err == nil && n != nil && n.Online && n.HTTPPort > 0 {
+		return n
+	}
+	return s.switchChannelNode(c)
+}
+
+// switchChannelNode 当前节点连续失败到阈值后迁到另一可用存储节点并落库（可用时不换）。
+func (s *Service) switchChannelNode(c *domainrecord.PlanChannel) *domainmedia.StorageNode {
+	if s.noteNodeFailure(c.ChannelKey) < nodeFailThreshold {
+		return nil
+	}
+	alt, err := s.pickStorageNodeFor(c.ChannelKey, c.StorageNodeID)
+	if err != nil || alt.NodeID == c.StorageNodeID {
+		return nil
+	}
+	if err := s.plans.SetPlanChannelStorageNode(c.ChannelKey, alt.NodeID); err != nil {
+		return nil
+	}
+	log.Printf("[record] 录制节点切换：channel=%s %s → %s", c.ChannelKey, c.StorageNodeID, alt.NodeID)
+	c.StorageNodeID = alt.NodeID
+	s.resetNodeFailure(c.ChannelKey)
+	return alt
+}
+
+// failoverChannelNode 节点可达但录制启动/查询失败：记一次失败，达阈值则换节点（下一轮生效）。
+func (s *Service) failoverChannelNode(c *domainrecord.PlanChannel, node *domainmedia.StorageNode) {
+	if s.noteNodeFailure(c.ChannelKey) < nodeFailThreshold {
+		return
+	}
+	if alt, err := s.pickStorageNodeFor(c.ChannelKey, node.NodeID); err == nil && alt.NodeID != node.NodeID {
+		if err := s.plans.SetPlanChannelStorageNode(c.ChannelKey, alt.NodeID); err == nil {
+			log.Printf("[record] 录制节点切换：channel=%s %s → %s", c.ChannelKey, node.NodeID, alt.NodeID)
+			c.StorageNodeID = alt.NodeID
+		}
+	}
+	s.resetNodeFailure(c.ChannelKey)
 }
 
 // SettleStaleRecordings 收敛滞留的「录制中」片段：ZCS 活跃段每约 3s 上报滚动 end，
@@ -1473,17 +1558,41 @@ func prevFormat(p *domainrecord.Plan) int {
 }
 
 func (s *Service) pickStorageNode() (*domainmedia.StorageNode, error) {
+	return s.pickStorageNodeFor("", "")
+}
+
+// pickStorageNodeFor 按通道键选存储节点（容量/槽位打分 + 哈希亲和，见 nodepick.go）。
+func (s *Service) pickStorageNodeFor(key, excludeNodeID string) (*domainmedia.StorageNode, error) {
 	nodes, err := s.nodes.ListStorageNodes()
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		if n.Online && n.HTTPPort > 0 {
+	n := pickStorageNodeFor(nodes, key, excludeNodeID)
+	if n == nil {
+		return nil, ErrNoStorageNode
+	}
+	return n, nil
+}
+
+// storageNodeForChannel 取计划通道的存储节点：既有节点在线可用则沿用（保持亲和），
+// 否则按通道键重新打分选节点。
+func (s *Service) storageNodeForChannel(key, preferredNodeID string) (*domainmedia.StorageNode, error) {
+	if preferredNodeID != "" {
+		if n, err := s.nodes.GetStorageNodeByNodeID(preferredNodeID); err == nil && n != nil && n.Online && n.HTTPPort > 0 {
 			return n, nil
 		}
 	}
-	return nil, ErrNoStorageNode
+	return s.pickStorageNodeFor(key, "")
 }
+
+// noteNodeFailure 记录计划通道在当前存储节点上的连续失败次数（调用方持 s.mu）。
+func (s *Service) noteNodeFailure(key string) int {
+	s.nodeFails[key]++
+	return s.nodeFails[key]
+}
+
+// resetNodeFailure 清零连续失败计数（调用方持 s.mu）。
+func (s *Service) resetNodeFailure(key string) { delete(s.nodeFails, key) }
 
 // storageNodeByID 按节点标识取存储节点；缺失/查不到时回退首台在线节点（兼容旧数据）。
 // 分布式部署下片段操作必须打到片段所属节点，不能统一用“第一台”。

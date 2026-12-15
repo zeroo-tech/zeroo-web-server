@@ -202,6 +202,13 @@ func (r *RecordRepository) SetChannelActiveState(channelKey string, state int) e
 	}).Error
 }
 
+// SetPlanChannelStorageNode 计划通道迁到另一存储节点（亲和节点失效换节点时落库）。
+func (r *RecordRepository) SetPlanChannelStorageNode(channelKey, nodeID string) error {
+	return r.db.Model(&model.RecordPlanChannel{}).Where("channel_key = ?", channelKey).Updates(map[string]any{
+		"storage_node_id": nodeID, "update_time": time.Now().Format(recordTimeLayout),
+	}).Error
+}
+
 // ===== 云端录像片段 =====
 
 // UpsertCloudRecord 按 (storage_node_id, channel_key, locator) 幂等写入。
