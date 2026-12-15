@@ -615,6 +615,7 @@ func (s *Service) EnsureMountChannel(civilCode string, channelID int64) error {
 }
 
 // GBCatalogItem 国标目录预览项（对齐 GB/T 28181 目录结构，供级联推送与页面预览）。
+// DeviceID / ParentID 一律是 20 位国标码（对外编号）；区划的原始区划码放在 CivilCode。
 type GBCatalogItem struct {
 	DeviceID      string `json:"deviceId"`
 	Name          string `json:"name"`
@@ -627,8 +628,9 @@ type GBCatalogItem struct {
 	GroupID       int64  `json:"groupId,omitempty"`
 }
 
-// BuildCatalog 生成当前目录的国标视图：区划（原始区划码）/ 业务分组（215/216）/ 区划下挂载的通道。
-// 区划对外编码优先用 region_code_mapping，否则按 gbcode.RegionNode 推导。
+// BuildCatalog 生成当前目录的国标视图：区划 / 业务分组（215/216）/ 区划下挂载的通道。
+// 对外编号（DeviceID / ParentID）一律 20 位国标码：区划优先用 region_code_mapping，
+// 否则按 gbcode.RegionNode 推导；原始区划码只放 CivilCode 字段（不下发到编号里）。
 func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 	regions, err := s.repo.ListAllRegions()
 	if err != nil {
@@ -690,7 +692,7 @@ func (s *Service) BuildCatalog() ([]*GBCatalogItem, error) {
 			}
 		}
 		out = append(out, &GBCatalogItem{
-			DeviceID: r.Code, Name: r.Name, ParentID: parent, CivilCode: r.Code,
+			DeviceID: regionGB[r.ID], Name: r.Name, ParentID: parent, CivilCode: r.Code,
 			ItemType: "region", RegionID: r.ID,
 		})
 	}
