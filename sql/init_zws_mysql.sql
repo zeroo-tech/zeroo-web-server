@@ -218,7 +218,7 @@ CREATE TABLE `zws_stream_profile`
 DROP TABLE IF EXISTS `zws_protocol_operation`;
 CREATE TABLE `zws_protocol_operation`
 (
-    `protocol`    VARCHAR(16) NOT NULL COMMENT 'gb28181 | onvif',
+    `protocol`    VARCHAR(16) NOT NULL COMMENT 'gb28181 | onvif | plugin',
     `operation`   VARCHAR(64) NOT NULL COMMENT 'play|ptz|preset|event|snapshot…',
     `label`       VARCHAR(64) NOT NULL DEFAULT '' COMMENT '展示名',
     `enabled`     TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '启用',
@@ -245,8 +245,9 @@ CREATE TABLE `zws_capability`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='通道实例能力（三态制约操作：supported∩configured∩available）';
 
--- 协议能力矩阵种子：本期 gb28181/onvif 实现 预览/事件订阅/云台/预置位。
+-- 协议能力矩阵种子：本期 gb28181/onvif/plugin 实现 预览/事件订阅/云台/预置位。
 -- 云台与预置位供客户端播放器使用，web 播放器不接入。不做录像查询/回放。
+-- 通道能力由同步时经 channel.DeriveCapabilities（矩阵 ∩ 设备/插件声明 ∩ PTZType ∩ 设备本地存储）写入 zws_capability。
 INSERT INTO `zws_protocol_operation` (`protocol`, `operation`, `label`, `enabled`, `update_time`) VALUES
 ('gb28181', 'play',    '预览',    1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('gb28181', 'event',   '事件订阅', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
@@ -259,7 +260,13 @@ INSERT INTO `zws_protocol_operation` (`protocol`, `operation`, `label`, `enabled
 ('onvif',   'ptz',     '云台',    1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('onvif',   'preset',  '预置位',  1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
 ('onvif',   'record',  '设备录像检索', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
-('onvif',   'playback','设备录像回放', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'));
+('onvif',   'playback','设备录像回放', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'play',    '预览',    1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'event',   '事件订阅', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'ptz',     '云台',    1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'preset',  '预置位',  1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'record',  '设备录像检索', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')),
+('plugin',  'playback','设备录像回放', 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'));
 
 -- ===========================================================================
 -- C. 目录与归属 —— 行政区划 / 业务分组 / 目录挂载 / 区划编码映射

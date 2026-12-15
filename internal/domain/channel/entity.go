@@ -122,4 +122,6 @@ type Repository interface {
 
 	ReplaceCapabilities(channelID int64, caps []*Capability) error
 	ListCapabilities(channelID int64) ([]*Capability, error)
+	// ListProtocolOperations 协议能力矩阵（zws_protocol_operation）中启用的操作。
+	ListProtocolOperations(protocol string) ([]string, error)
 }

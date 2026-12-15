@@ -43,22 +43,6 @@ func TestIsActiveState(t *testing.T) {
 	}
 }
 
-func TestBuildCapabilities(t *testing.T) {
-	noPTZ := buildCapabilities(false)
-	if len(noPTZ) != 2 || noPTZ[0].Operation != "play" || noPTZ[1].Operation != "event" {
-		t.Errorf("unexpected caps without PTZ: %+v", noPTZ)
-	}
-	withPTZ := buildCapabilities(true)
-	if len(withPTZ) != 4 {
-		t.Errorf("expected 4 caps with PTZ, got %d", len(withPTZ))
-	}
-	for _, c := range withPTZ {
-		if !c.Usable() {
-			t.Errorf("capability %s should be usable", c.Operation)
-		}
-	}
-}
-
 func TestGroupProfilesBySource(t *testing.T) {
 	groups := groupProfilesBySource([]*Profile{
 		{Token: "Profile_1", VideoSourceToken: "VideoSource_1", Name: "mainStream"},

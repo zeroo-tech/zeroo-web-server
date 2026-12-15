@@ -115,8 +115,8 @@
 
 #### 2.3 B 切片：能力体系（第 1 批）
 
-- **`zws_protocol_operation`**（静态）：`(protocol, operation)` 主键，声明协议实现了哪些操作。种子本期为 `play/event/ptz/preset`（gb28181、onvif）+ **`record/playback`（设备侧录像检索/回放：gb28181 P1a、onvif Profile G P1b 均已实现）**。**云台与预置位供客户端播放器使用，web 播放器不接入**。设备侧录像回放由 `domain/port.PlaybackDriver` 提供（GB / ONVIF 已实现）；云端录像回放（ZCS）已实现且不走该矩阵。
-- **`zws_capability`**（三态）：`(channel_id, operation)` 唯一，`supported ∩ configured ∩ available` 才可用；驱动探测写入，业务只读。
+- **`zws_protocol_operation`**（静态）：`(protocol, operation)` 主键，声明协议实现了哪些操作。种子本期为 `play/event/ptz/preset`（gb28181、onvif、plugin）+ **`record/playback`（设备侧录像检索/回放：gb28181 P1a、onvif Profile G P1b 均已实现）**。**云台与预置位供客户端播放器使用，web 播放器不接入**。设备侧录像回放由 `domain/port.PlaybackDriver` 提供（GB / ONVIF 已实现）；云端录像回放（ZCS）已实现且不走该矩阵。
+- **`zws_capability`**（三态）：`(channel_id, operation)` 唯一，`supported ∩ configured ∩ available` 才可用。**唯一推演入口** `channel.DeriveCapabilities(协议矩阵 ∩ 设备/插件声明, PTZType, 是否设备本地存储)`，三条同步各自整表覆盖写入：GB 目录同步（`access.OnCatalog` 与 IPC 兜底通道）、ONVIF 同步（`syncWithClient`）、插件通道同步（`pluginaccess.syncChannels`，manifest 能力映射 live→play、ptz→ptz+preset、arm|disarm→event、record_query→record、playback→playback 后与矩阵取交集）。`ptz/preset` 需 `channel_ext.ptz_type>0`；`record/playback` 指设备侧录像，仅设备本地存储（NVR）通道。业务与展示侧**只读**该表，不得自行拼装能力。
 
 #### 2.4 G 切片：国标 SIP 配置
 
@@ -441,7 +441,7 @@
 
 - `id` BIGINT PK AI；`instance_id VARCHAR(32)` UK（=`<agent_id>-<plugin_id>`，**约定最长 32 字符，超长截断**）；`agent_id / plugin_id VARCHAR(128)`
 - `name / vendor / version`：manifest 静态信息
-- `protocols / capabilities / stream_transports / event_types`：JSON 文本（capabilities ∈ login/logout/channels/live/playback/record_query/ptz/snapshot/arm/disarm/config/audio；transport ∈ rtsp_url/rtp_push/rtmp_push）
+- `protocols / capabilities / stream_transports / event_types`：JSON 文本（capabilities ∈ login/logout/channels/live/playback/record_query/ptz/snapshot/arm/disarm/config/audio；transport ∈ rtsp_url/rtp_push/rtmp_push）。**capabilities 投影到通道能力**：live→play、ptz→ptz+preset、arm|disarm→event、record_query→record、playback→playback，与 `zws_protocol_operation` 的 plugin 行取交集后写入 `zws_capability`；manifest 未声明能力的老插件按矩阵全集处理。
 - `config_schema TEXT`：插件配置表单 JSON Schema（敏感值由服务端脱敏）
 - `enabled TINYINT(1)`：平台期望启用；`desired_state / actual_state VARCHAR(16)`：期望 / 实际运行态（stopped/running/error/unknown）。**unknown** = 平台无法确认：agent 心跳超时、本次心跳未上报该插件、agent 被吊销时统一置 unknown 并 `online=0`、清 endpoint。
 - `source VARCHAR(16)`：插件来源（local）；`last_error VARCHAR(500)`
@@ -667,7 +667,7 @@ erDiagram
 **待收敛的结构性缺口（加插件前建议先做，属于重构而非新功能）**
 - `preview.create()` 仍用 `switch binding.Protocol` 分支（GB INVITE / ONVIF 代理），新增协议必须改预览核心；建议把“取流地址/代理拉起”下沉到 `channeldrv.Driver`，由 `Registry` 分发。
 - `access.Sync/SetSubscription` 用 `if 协议==ONVIF else GB`；建议提炼 `Connector` 接口（Sync/SetSubscription/OnDeviceDeleted），按协议注册，避免每个新协议改 access。
-- 订阅状态表 `zws_event_subscription.protocol` 与能力矩阵目前只覆盖 GB/ONVIF；新协议需补种子与前端能力展示。
+- 订阅状态表 `zws_event_subscription.protocol` 与能力矩阵目前只覆盖 GB/ONVIF/plugin；新协议需补种子与前端能力展示（通道能力由同步按矩阵推演写入，展示侧无需再改）。
 - 预览会话结构体含 GB/ONVIF 专属字段（`gbDeviceID/profileToken/proxyKey`）；收敛到驱动后应改为驱动侧会话对象。
 
 **客户端 API 契约（zplayer-base 桌面客户端）**
@@ -675,7 +675,7 @@ erDiagram
 - **生成物**（入库、禁止手改）：服务端 `internal/interfaces/http/clientapi/types_gen.go`；客户端 `zplayer-base/src/platform/api/zws_models.h`、`zws_endpoints.h`。改动流程：改 `openapi.json` → `node api/gen/gen.mjs` → 同步 examples → `node api/gen/gen.mjs --check`（漂移即失败）。
 - **命名空间**：`/api/v1/client/*`（登录/登出仍用 `/api/v1/auth/*`）。鉴权统一 `Authorization: Bearer <token>`；登录 `POST /auth/login` 明文密码（bcrypt，生产必须 HTTPS）。
 - **接口面**：统一目录懒加载 `GET /client/catalog/children`（region/group/device/channel，节点 id 带 `r:/g:/d:/c:` 前缀，通道带 `capabilities`）；目录概览 `GET /client/catalog/summary?scope=region|group`（客户端根节点徽标用：按 scope 统计去重后的通道总数 / 在线通道数，在线口径与树节点一致 = 通道在线且所属设备在线，不统计设备数）；直播 `POST /client/channels/{id}/live/start|heartbeat|stop`（`StreamResult.urls` map）；云台 `POST .../ptz`、`GET .../ptz/status`、`POST .../ptz/absolute|relative`；预置位 `GET/POST .../presets`、`POST .../presets/{pid}/goto`、`DELETE .../presets/{pid}`；巡航 `GET/POST .../cruise/tracks`、`DELETE .../cruise/tracks/{tid}`、`POST .../cruise/tracks/{tid}/points`、`DELETE .../cruise/tracks/{tid}/points/{pid}`、`POST .../cruise/tracks/{tid}/start`、`POST .../cruise/stop`（GB=巡航组、ONVIF=PresetTour；GB 无建/删路线，组号固定 0~255）；录像回放 `GET .../playback/segments`、`POST .../playback/start|stop`（服务端生成回放地址；云端封装 ZCS 细节，GB28181 / ONVIF Profile G 设备本地回放均已实现；来源对客户端透明）。
-- **交互铁律**：**双击/选择通道起播只出画面，不调用任何云台/预置位接口**；云台与预置位只在用户显式打开云台面板或点击按钮时按需拉取，失败静默降级（面板置灰/轻提示），不得打断播放。通道是否支持云台以 `capabilities` 是否含 `ptz` 为准（GB 取 `channel_ext.ptz_type>0`，ONVIF 取 profile 的 PTZ 配置）。
+- **交互铁律**：**双击/选择通道起播只出画面，不调用任何云台/预置位接口**；云台与预置位只在用户显式打开云台面板或点击按钮时按需拉取，失败静默降级（面板置灰/轻提示），不得打断播放。通道是否支持云台以 `capabilities` 是否含 `ptz` 为准（由同步按 `channel_ext.ptz_type>0` 与协议矩阵推演写入 `zws_capability`，展示侧只读）。
 - **协议分发**：`application/control` 按 `binding.protocol` 分发——GB 复用 `access.Service` 的 SIP 控制方法，ONVIF 经 `onvif.Service`（本轮补齐 `Client`/`onvifdrv` 的 PTZ/预置位透传）。尚未把 PTZ 收进 `channeldrv.Driver`（留待插件化收敛时一并做）。
 - **存储来源与回放路由（客户端不感知存储类型）**：客户端回放只认**通道 + 时间**（`GET .../playback/segments?start=&end=`）与**不透明片段标识**（`POST .../playback/start {segmentId,startMs}`），从不传存储类型。服务端以通道所属设备的 `zws_device.storage_kind` 反查链路：
   - `cloud` → 平台云端录像（ZCS + `zws_cloud_record`，已实现）；
@@ -764,7 +764,7 @@ erDiagram
 - **媒体**：外部 ZMS，经 `/index/api/*` 对接（批次 5 引入 mediakit 客户端 + `zws_media_server` 节点表）。
 - **录制/存储**：统一由 **ZCS（zstorage）** 承担（MPEG-PS 落盘 `.zslot` + RTSP 回放，`/index/api/zstorage/*`）。**不做 ZMS 的 MP4 录制**；ZMS 仅负责实时预览转封装。平台录制契约为 **PS**：`record/start` 固定 `format=1`；录制片段封口经 ZCS `on_record_object` hook 登记 `zws_cloud_record`（`format=1`，槽位号从 `locator="slot:<id>"` 解析），看护器周期用 `record/query` 对账补录（兜底 webhook 丢失）。
 - **预览取流生命周期（稳流，防“转圈/黑屏”）**：会话按**引用计数**管理（网页观看者 + 录制），预览关闭/录制停止只释放各自引用，**互不掐流**；观看者每 20s 心跳 `POST /channels/:id/live/heartbeat`，45s 无心跳自动释放（覆盖关页面/崩溃）。**取流看护器**每 5s 巡检 ZMS `media/list` 的码率与 `gopCount` 增长，判定“断流 / 长时间无 I 帧”，异常自动重建（GB：清理同名残留→重开 RTP→重新 INVITE；ONVIF：重拉代理），流名与播放地址保持不变，前端自愈；重建按指数退避（5s→60s），设备离线时暂停重试；媒体节点切换时心跳响应回带新地址，前端自动切播。
-- **能力两层**：协议静态矩阵 `zws_protocol_operation`（种子=play/event/ptz/preset）+ 通道三态 `zws_capability`。云台/预置位仅客户端播放器用。
+- **能力两层**：协议静态矩阵 `zws_protocol_operation`（种子=play/event/ptz/preset/record/playback，三协议）+ 通道三态 `zws_capability`。能力唯一推演入口为 `channel.DeriveCapabilities`，GB/ONVIF/插件同步各自写入；客户端目录与管理端只读该表。云台/预置位仅客户端播放器用。
 - **事件与报警（D 切片）**：表结构契约见 §1 数据模型 §2.6，批次 3/4 落地时同步 DDL/GORM。订阅交互见 §5 页面业务矩阵「设备订阅开关」。
 - **SSOT**：改表同步本文 §1 数据模型 → `sql/init_zws_mysql.sql` → GORM 模型。
 

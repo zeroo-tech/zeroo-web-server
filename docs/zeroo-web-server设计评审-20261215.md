@@ -76,7 +76,7 @@
 
 ## 二、规则散落 / 抽象未接线（影响后续加协议、插件）
 
-### 11. 能力组合有四套来源，互相打架 —— 待办
+### 11. 能力组合有四套来源，互相打架 —— 已修
 - **场景**：前端/客户端判断某路通道能不能云台、能不能回放。
 - **现在**：
   - `zws_protocol_operation` 有表有种子，但没有代码读它；
@@ -84,7 +84,7 @@
   - 展示侧（`clientcatalog`）自行计算：`play` 恒定给、只看 `supported`、看 `channel_ext.ptz_type>0` 补云台、看 `storage_kind` 补回放；
   - 插件 manifest 能力不投影到通道。
 - **会坏**：同一通道不同端显示能力不一致；GB 能力永远缺；新插件要改展示代码。
-- **改法**：唯一推演入口 `协议矩阵 ∩ supported ∩ configured ∩ available`，三协议同步统一写 `zws_capability`，展示只走它。
+- **改法**：唯一推演入口 `channel.DeriveCapabilities(协议矩阵 ∩ 设备/插件声明, PTZType, 是否设备本地存储)`。协议矩阵从 `zws_protocol_operation` 读（新增 `ListProtocolOperations`），种子补 `plugin` 行；GB 目录同步、ONVIF 同步、插件通道同步各自整表覆盖写入 `zws_capability`；插件 manifest 能力映射后与矩阵取交集。展示侧 `clientcatalog` 改为只读三态全真的能力行，删掉自行拼装。
 
 ### 12. 播放 URL 规则散在四处 —— 待办
 - **场景**：web 播放器与桌面客户端播同一个通道（直播/回放）。

@@ -118,7 +118,7 @@ func (s *Service) CreatePluginDevice(ctx context.Context, in port.PluginCreateIn
 		return nil, err
 	}
 
-	if err := s.syncChannels(d.ID, name, channels); err != nil {
+	if err := s.syncChannels(d, channels, pl.Capabilities); err != nil {
 		return nil, err
 	}
 	return &device.Detail{Device: d, Binding: b}, nil
@@ -184,7 +184,7 @@ func (s *Service) SyncPluginDevice(ctx context.Context, deviceID int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.syncChannels(deviceID, dev.Name, channels); err != nil {
+	if err := s.syncChannels(dev, channels, pl.Capabilities); err != nil {
 		return err
 	}
 	s.markOnline(deviceID, pl.Endpoint)
@@ -332,9 +332,13 @@ func (s *Service) RunProbe(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// syncChannels 幂等同步通道：保留既有内码与名称，新增缺失，清理已删除。
-func (s *Service) syncChannels(deviceID int64, deviceName string, channels []port.IPCChannel) error {
+// syncChannels 幂等同步通道：保留既有内码与名称，新增缺失，清理已删除；
+// 能力按协议矩阵 ∩ 插件 manifest 声明推演后整表覆盖。
+func (s *Service) syncChannels(dev *device.Device, channels []port.IPCChannel, manifestCaps []string) error {
+	deviceID, deviceName := dev.ID, dev.Name
 	now := time.Now().Format(timeLayout)
+	matrix, _ := s.channels.ListProtocolOperations(device.ProtocolPlugin)
+	ops := intersectOps(matrix, manifestOps(manifestCaps))
 	existing, _, err := s.channels.ListChannels(deviceID, 1, 1000, "")
 	if err != nil {
 		return err
@@ -380,6 +384,10 @@ func (s *Service) syncChannels(deviceID int64, deviceName string, channels []por
 		}
 		if err := s.channels.UpsertExt(rec.ID, &channel.Ext{PTZType: ch.PTZType, HasAudio: ch.HasAudio, Enabled: true}); err != nil {
 			return err
+		}
+		if len(ops) > 0 {
+			_ = s.channels.ReplaceCapabilities(rec.ID, channel.DeriveCapabilities(
+				ops, ch.PTZType, dev.StorageKind == device.StorageDevice, device.ProtocolPlugin))
 		}
 	}
 	return s.channels.DeleteChannelsNotIn(deviceID, keys)

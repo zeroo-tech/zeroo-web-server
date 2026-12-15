@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -328,6 +329,7 @@ func (r *ChannelRepository) ListProfiles(channelID int64) ([]*channel.Profile, e
 // --- 能力 ---
 
 func (r *ChannelRepository) ReplaceCapabilities(channelID int64, caps []*channel.Capability) error {
+	now := time.Now().Format("2006-01-02 15:04:05")
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("channel_id = ?", channelID).Delete(&model.Capability{}).Error; err != nil {
 			return err
@@ -341,6 +343,7 @@ func (r *ChannelRepository) ReplaceCapabilities(channelID int64, caps []*channel
 				Available:  c.Available,
 				ParamsJSON: strPtr(c.ParamsJSON),
 				Source:     strPtr(c.Source),
+				UpdateTime: now,
 			}
 			if err := tx.Create(m).Error; err != nil {
 				return err
@@ -348,6 +351,17 @@ func (r *ChannelRepository) ReplaceCapabilities(channelID int64, caps []*channel
 		}
 		return nil
 	})
+}
+
+// ListProtocolOperations 协议能力矩阵中启用的操作（种子见 sql/init_zws_mysql.sql B 切片）。
+func (r *ChannelRepository) ListProtocolOperations(protocol string) ([]string, error) {
+	var ops []string
+	if err := r.db.Model(&model.ProtocolOperation{}).
+		Where("protocol = ? AND enabled = ?", protocol, true).
+		Order("operation ASC").Pluck("operation", &ops).Error; err != nil {
+		return nil, err
+	}
+	return ops, nil
 }
 
 func (r *ChannelRepository) ListCapabilities(channelID int64) ([]*channel.Capability, error) {

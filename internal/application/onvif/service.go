@@ -2,7 +2,7 @@
 // 心跳探活、PullPoint 事件订阅写入 D 切片事件/报警。
 //
 // 协议细节经 Client 接口注入（infrastructure 用 3rdpart/onvif-go 实现），
-// application 只依赖 domain/* 与 capability。
+// application 只依赖 domain/*。
 package onvif
 
 import (
@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"zweb-server/internal/capability"
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	"zweb-server/internal/domain/event"
@@ -696,6 +695,10 @@ func (s *Service) syncWithClient(ctx context.Context, d *device.Device, b *devic
 
 	s.applyInfo(d, info)
 	now := s.now()
+	ops, opsErr := s.channels.ListProtocolOperations(device.ProtocolONVIF)
+	if opsErr != nil {
+		s.logf("读取协议能力矩阵失败 protocol=onvif: %v", opsErr)
+	}
 	groups := groupProfilesBySource(profiles)
 	keep := make([]string, 0, len(groups))
 	for gi, g := range groups {
@@ -732,8 +735,10 @@ func (s *Service) syncWithClient(ctx context.Context, d *device.Device, b *devic
 			}
 		}
 		ext := &channel.Ext{Enabled: true}
+		ptzType := 0
 		if hasPTZ {
-			ext.PTZType = 3 // 与国标球机一致
+			ptzType = 3 // 与国标球机一致
+			ext.PTZType = ptzType
 		}
 		_ = s.channels.UpsertExt(saved.ID, ext)
 
@@ -754,7 +759,10 @@ func (s *Service) syncWithClient(ctx context.Context, d *device.Device, b *devic
 				IsDefault: role == channel.RoleMain,
 			})
 		}
-		_ = s.channels.ReplaceCapabilities(saved.ID, buildCapabilities(hasPTZ))
+		if opsErr == nil && len(ops) > 0 {
+			_ = s.channels.ReplaceCapabilities(saved.ID, channel.DeriveCapabilities(
+				ops, ptzType, d.StorageKind == device.StorageDevice, device.ProtocolONVIF))
+		}
 	}
 
 	if len(keep) > 0 {
@@ -859,21 +867,6 @@ func (s *Service) applyInfo(d *device.Device, info *Info) {
 		d.UpdateTime = s.now().Format(timeLayout)
 		_ = s.devices.UpdateDevice(d)
 	}
-}
-
-// buildCapabilities 协议层能力自报（三态均真才可用；云台/预置位仅客户端播放器用）。
-func buildCapabilities(hasPTZ bool) []*channel.Capability {
-	caps := []*channel.Capability{
-		{Operation: capability.OpPlay, Supported: true, Configured: true, Available: true, Source: device.ProtocolONVIF},
-		{Operation: capability.OpEvent, Supported: true, Configured: true, Available: true, Source: device.ProtocolONVIF},
-	}
-	if hasPTZ {
-		caps = append(caps,
-			&channel.Capability{Operation: capability.OpPTZ, Supported: true, Configured: true, Available: true, Source: device.ProtocolONVIF},
-			&channel.Capability{Operation: capability.OpPreset, Supported: true, Configured: true, Available: true, Source: device.ProtocolONVIF},
-		)
-	}
-	return caps
 }
 
 // probeEventSupport 尝试建立一次 PullPoint 以验证订阅可用，随即释放。

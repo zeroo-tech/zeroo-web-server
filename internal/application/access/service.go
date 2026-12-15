@@ -174,6 +174,8 @@ func (s *Service) OnCatalog(deviceID string, items []gbsip.CatalogItem, incremen
 			autoMount = on
 		}
 	}
+	// 协议矩阵读取失败时不写能力（保留上次结果），不让目录同步因能力失败。
+	ops, _ := s.channels.ListProtocolOperations(device.ProtocolGB28181)
 	keep := make([]string, 0, len(items))
 	for i, it := range items {
 		if it.GBCode == "" {
@@ -232,6 +234,10 @@ func (s *Service) OnCatalog(deviceID string, items []gbsip.CatalogItem, incremen
 			ext.Latitude = &lat
 		}
 		_ = s.channels.UpsertExt(saved.ID, ext)
+		if len(ops) > 0 {
+			_ = s.channels.ReplaceCapabilities(saved.ID, channel.DeriveCapabilities(
+				ops, it.PTZType, d.StorageKind == device.StorageDevice, device.ProtocolGB28181))
+		}
 		if autoMount && ext.CivilCode != "" && s.automount != nil {
 			_ = s.automount.EnsureMountChannel(ext.CivilCode, saved.ID)
 		}
@@ -679,6 +685,10 @@ func (s *Service) ensureIPCChannel(d *device.Device) {
 		return
 	}
 	_ = s.channels.UpsertExt(saved.ID, &channel.Ext{Enabled: true, PTZType: 3})
+	if ops, err := s.channels.ListProtocolOperations(device.ProtocolGB28181); err == nil && len(ops) > 0 {
+		_ = s.channels.ReplaceCapabilities(saved.ID, channel.DeriveCapabilities(
+			ops, 3, d.StorageKind == device.StorageDevice, device.ProtocolGB28181))
+	}
 }
 
 // autoQueryDeviceInfo 厂商或型号缺失时，向设备查询一次设备信息。
