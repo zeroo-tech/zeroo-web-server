@@ -89,6 +89,15 @@ func (s *Service) CreatePluginDevice(ctx context.Context, in port.PluginCreateIn
 	}
 
 	now := time.Now().Format(timeLayout)
+	// 存储来源默认：NVR 自带本地存储 → device；其余（IPC 等）→ cloud。
+	storageKind := strings.TrimSpace(in.StorageKind)
+	if storageKind == "" {
+		if strings.EqualFold(strings.TrimSpace(in.DeviceType), device.TypeNVR) {
+			storageKind = device.StorageDevice
+		} else {
+			storageKind = device.StorageCloud
+		}
+	}
 	d := &device.Device{
 		Name:         name,
 		Manufacturer: firstNonEmpty(in.Manufacturer, info.Manufacturer),
@@ -96,7 +105,7 @@ func (s *Service) CreatePluginDevice(ctx context.Context, in port.PluginCreateIn
 		Firmware:     info.Firmware,
 		SerialNumber: info.SerialNumber,
 		DeviceType:   strings.TrimSpace(in.DeviceType),
-		StorageKind:  orDefault(in.StorageKind, device.StorageCloud),
+		StorageKind:  storageKind,
 		Online:       true,
 		Enabled:      true,
 		Status:       device.StatusOn,
@@ -191,12 +200,34 @@ func (s *Service) SyncPluginDevice(ctx context.Context, deviceID int64) error {
 		return ErrPluginOffline
 	}
 	client := s.client(pl)
-	if _, err := client.Login(ctx, b.ExternalID, port.DriverParams(b.ConfigJSON)); err != nil {
+	info, err := client.Login(ctx, b.ExternalID, port.DriverParams(b.ConfigJSON))
+	if err != nil {
 		return err
 	}
 	channels, err := client.ListChannels(ctx, b.ExternalID)
 	if err != nil {
 		return err
+	}
+	if info != nil {
+		changed := false
+		if v := firstNonEmpty(info.Manufacturer, ""); v != "" && dev.Manufacturer != v {
+			dev.Manufacturer, changed = v, true
+		}
+		if v := firstNonEmpty(info.Model, ""); v != "" && dev.Model != v {
+			dev.Model, changed = v, true
+		}
+		if v := firstNonEmpty(info.Firmware, ""); v != "" && dev.Firmware != v {
+			dev.Firmware, changed = v, true
+		}
+		if v := firstNonEmpty(info.SerialNumber, ""); v != "" && dev.SerialNumber != v {
+			dev.SerialNumber, changed = v, true
+		}
+		if changed {
+			dev.UpdateTime = time.Now().Format(timeLayout)
+			if uerr := s.devices.UpdateDevice(dev); uerr != nil {
+				log.Printf("插件设备信息刷新失败(device=%d): %v", deviceID, uerr)
+			}
+		}
 	}
 	if err := s.syncChannels(dev, channels, pl.Capabilities); err != nil {
 		return err
@@ -482,7 +513,8 @@ func isSynthesizedName(name string) bool {
 	return err == nil
 }
 
-func firstNonEmpty(vals ...string) string {	for _, v := range vals {
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)
 		}
