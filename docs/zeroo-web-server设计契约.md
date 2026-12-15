@@ -161,7 +161,7 @@
 - `severity VARCHAR(16)`、`status VARCHAR(16)`（new/handled/ignored）
 - `occurred_at BIGINT`、`received_at BIGINT`（ms）
 - `device_internal_code / channel_internal_code`（冗余，便于检索）
-- `bbox_json TEXT`、`image_url VARCHAR(1024)`、`raw_json LONGTEXT`
+- `bbox_json TEXT`、`image_url VARCHAR(1024)`（**存对象 key**，如 `events/<内码>/YYYY/MM/DD/<eventId>.jpg`；查询出参时按对象存储配置现生成访问地址——配了 `public_base` 给直链，否则短时预签名；`http(s)://` 开头的历史/外部 URL 原样返回）、`raw_json LONGTEXT`
 - `source VARCHAR(16)`（gb28181/onvif，来源协议）
 - `create_time VARCHAR(50)`
 - 索引：`(device_id,occurred_at)`、`(channel_id,occurred_at)`、`(event_type,occurred_at)`；UK `event_id`。

@@ -16,6 +16,7 @@ import (
 	accessapp "zweb-server/internal/application/access"
 	agentapp "zweb-server/internal/application/agent"
 	deviceapp "zweb-server/internal/application/device"
+	eventapp "zweb-server/internal/application/event"
 	eventingestapp "zweb-server/internal/application/eventingest"
 	eventsubapp "zweb-server/internal/application/eventsub"
 	pluginaccessapp "zweb-server/internal/application/pluginaccess"
@@ -106,7 +107,7 @@ func (a *pluginPreviewAdapter) Stop(ctx context.Context, instanceID string, devi
 
 // registerPluginAccess 装配「插件与代理接入」能力（切片 H）。
 // 由 plugaccess 编译开关决定是否编入；核心不编入时由 plugaccess_off.go 提供空实现。
-func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer *token.Issuer, deviceSvc *deviceapp.Service, accessSvc *accessapp.Service, previewSvc *previewapp.Service) {
+func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer *token.Issuer, deviceSvc *deviceapp.Service, accessSvc *accessapp.Service, previewSvc *previewapp.Service, eventSvc *eventapp.Service) {
 	httpiface.PluginAccess = true
 
 	agentToken := os.Getenv("ZWS_AGENT_TOKEN")
@@ -118,6 +119,13 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 	eventRepo := persistence.NewEventRepository(db)
 	infraRepo := persistence.NewInfraRepository(db)
 	factory := ipcplugin.NewFactory(agentToken)
+
+	// 事件图片：入库只存对象 key，查询时按对象存储配置现生成访问地址（公网直链或短时预签名）。
+	if store := initObjectStore(infraRepo); store != nil && store.Enabled() {
+		eventSvc.SetImageURLResolver(func(key string) string {
+			return store.AccessURL(context.Background(), key, eventImageResolverTTL)
+		})
+	}
 
 	// 插件通道预览：经插件取流（RTP/PS 推 ZMS 或 RTSP URL 回退）。
 	previewSvc.SetPluginStreamer(&pluginPreviewAdapter{repo: repo, devices: deviceRepo, factory: factory})
@@ -162,7 +170,25 @@ func registerPluginAccess(r *gin.Engine, db *gorm.DB, cfg *config.Config, issuer
 	startEventIngest(infraRepo, deviceRepo, channelRepo, eventRepo)
 }
 
-// startEventIngest 读取 MQTT/对象存储配置，建立消费者把插件事件入库。
+// eventImageResolverTTL 事件图片读路径单次链接有效期：够看完即可，每次查询重新生成。
+const eventImageResolverTTL = 2 * time.Hour
+
+// initObjectStore 读取对象存储配置并构建客户端（未启用/初始化失败返回 nil）。
+func initObjectStore(infraRepo infra.Repository) *objectstore.Store {
+	storeCfg, err := infraRepo.GetObjectStore()
+	if err != nil {
+		log.Printf("对象存储：读取配置失败: %v", err)
+		return nil
+	}
+	store, err := objectstore.New(storeCfg)
+	if err != nil {
+		log.Printf("对象存储：初始化失败: %v", err)
+		return nil
+	}
+	return store
+}
+
+// startEventIngest 读取 MQTT 配置，建立消费者把插件事件入库。
 // 优先共享订阅 $share/<group>/<prefix>/#，失败回退 <prefix>/#。
 func startEventIngest(infraRepo infra.Repository, deviceRepo device.Repository, channelRepo channel.Repository, eventRepo event.Repository) {
 	mqttCfg, err := infraRepo.GetMQTT()
@@ -174,15 +200,7 @@ func startEventIngest(infraRepo infra.Repository, deviceRepo device.Repository, 
 		log.Printf("插件事件入库：MQTT 未启用，跳过")
 		return
 	}
-	storeCfg, err := infraRepo.GetObjectStore()
-	if err != nil {
-		log.Printf("插件事件入库：读取对象存储配置失败: %v", err)
-	}
-	store, err := objectstore.New(storeCfg)
-	if err != nil {
-		log.Printf("插件事件入库：对象存储初始化失败: %v", err)
-	}
-	ingest := eventingestapp.NewService(deviceRepo, channelRepo, eventRepo, store)
+	ingest := eventingestapp.NewService(deviceRepo, channelRepo, eventRepo)
 
 	bus, err := mqttbus.New(mqttCfg)
 	if err != nil {

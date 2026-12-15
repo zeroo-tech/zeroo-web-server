@@ -5,7 +5,6 @@
 package eventingest
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"zweb-server/internal/domain/channel"
 	"zweb-server/internal/domain/device"
 	"zweb-server/internal/domain/event"
-	"zweb-server/internal/domain/port"
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -29,15 +27,14 @@ type Service struct {
 	devices  device.Repository
 	channels channel.Repository
 	events   event.Repository
-	store    port.ObjectStore
 
 	typeMu  sync.Mutex
 	types   map[string]*event.Type // code → 类型（全量字典缓存）
 	typesAt time.Time
 }
 
-func NewService(devices device.Repository, channels channel.Repository, events event.Repository, store port.ObjectStore) *Service {
-	return &Service{devices: devices, channels: channels, events: events, store: store}
+func NewService(devices device.Repository, channels channel.Repository, events event.Repository) *Service {
+	return &Service{devices: devices, channels: channels, events: events}
 }
 
 // envelope 插件上报的 zws.event.v1 事件信封。
@@ -138,7 +135,7 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 		DeviceInternalCode:  dev.InternalCode,
 		ChannelInternalCode: channelInternal,
 		BBoxJSON:            bboxJSON,
-		ImageURL:            s.imageURL(env.Image),
+		ImageURL:            eventImageValue(env.Image),
 		RawJSON:             rawJSON,
 		Source:              event.SourcePlugin,
 		CreateTime:          time.Now().Format(timeLayout),
@@ -219,19 +216,14 @@ func (s *Service) resolveChannel(deviceID int64, externalKey, internalCode strin
 	return nil
 }
 
-// imageURL 事件图片直链：优先上报 url，否则按对象存储 key 生成。
-func (s *Service) imageURL(img *envelopeImage) string {
+// eventImageValue 事件图片只存对象 key（稳定值），查询时再生成访问地址；
+// 没有 key 时才兜底用上报的原样 url。
+func eventImageValue(img *envelopeImage) string {
 	if img == nil {
 		return ""
 	}
-	if strings.TrimSpace(img.URL) != "" {
-		return strings.TrimSpace(img.URL)
+	if k := strings.TrimSpace(img.Key); k != "" {
+		return k
 	}
-	if s.store != nil && s.store.Enabled() && strings.TrimSpace(img.Key) != "" {
-		if u, err := s.store.PresignGet(context.Background(), img.Key, 24*time.Hour); err == nil && u != "" {
-			return u
-		}
-		return s.store.PublicURL(img.Key)
-	}
-	return ""
+	return strings.TrimSpace(img.URL)
 }

@@ -26,11 +26,12 @@
 - **会坏**：删通道一行，该通道所有历史事件和报警一起被级联删掉。
 - **改法（拍板结论）**：`fk_event_channel` 改 `ON DELETE SET NULL`，保留历史事件/报警（展示靠冗余 `channel_internal_code`）。`fk_event_device` 维持 `ON DELETE CASCADE`（删设备同步删事件是原设计，设备不在了留事件无意义）。`zws_event_source.channel_id` 级联删保持不变。
 
-### 4. 事件图片 24 小时后全部失效 —— 待办
+### 4. 事件图片 24 小时后全部失效 —— 已修
 - **场景**：隔几天回看报警列表里的抓拍图。
 - **现在**：事件入库时生成 24 小时有效的预签名链接，直接把链接存进 `zws_event.image_url`，查询原样返回。
 - **会坏**：超过 24 小时所有历史报警图片都打不开。
-- **改法**：表只存对象 key，读路径按需生成有效链接。
+- **改法**：表只存对象 key，读路径按对象存储配置现生成链接（配了 `public_base` 给直链，否则短时预签名，每次查询重新生成）。
+- **落地**：`eventingest` 入库只存 key（`url` 仅无 key 时兜底）；`application/event` 查询出参统一转换（`http(s)` 开头原样返回，兼容历史数据）；`objectstore.AccessURL` 生成地址；`cmd/server` plugaccess 装配注入 resolver。旧数据不处理。
 
 ### 5. 事件号撞号导致报警挂错设备 —— 待办
 - **场景**：A 设备的事件号碰巧与 B 设备用过的 event_id 相同。

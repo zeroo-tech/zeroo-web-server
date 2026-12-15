@@ -77,6 +77,23 @@ func (s *Store) PresignGet(ctx context.Context, key string, ttl time.Duration) (
 	return u.String(), nil
 }
 
+// AccessURL 生成对象的可访问地址（读路径用：每次现生成，不落库）。
+// 配了公网前缀给稳定直链；否则现签一个短时效链接。未启用/空 key 返回空。
+func (s *Store) AccessURL(ctx context.Context, key string, ttl time.Duration) string {
+	key = strings.TrimLeft(strings.TrimSpace(key), "/")
+	if s == nil || !s.enabled || key == "" {
+		return ""
+	}
+	if s.public != "" {
+		return s.PublicURL(key)
+	}
+	u, err := s.PresignGet(ctx, key, ttl)
+	if err != nil {
+		return ""
+	}
+	return u
+}
+
 // normalizeEndpoint 补全 scheme；MinIO 需要 host:port 或 scheme://host:port。
 func normalizeEndpoint(endpoint string, useSSL bool) string {
 	e := strings.TrimSpace(endpoint)
