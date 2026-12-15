@@ -597,19 +597,25 @@ INSERT INTO `zws_dict_item` (`type_code`, `value`, `label`, `sort`, `enabled`, `
 ('manufacturer', 'other',          '其他',    99, 1, 1, DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'));
 
 -- ===========================================================================
--- E. 媒体与存储 —— 节点（ZMS/ZCS 通过 hook 自注册 upsert；页面只改名+看状态）
+-- E. 媒体与存储 —— ZMF 统一节点（zmedia-fusion 通过 hook 自注册 upsert；页面只改名+看状态）
+--   一个进程一条记录：node_id = <ip>_<server_id>，type 区分 media/storage/all。
+--   媒体节点列表查 type IN (media,all)，存储节点列表查 type IN (storage,all)；all 两侧都出现（同一行）。
+--   server_id 是进程实例标识：同一台机器分开部署多个实例（如 media-alone + storage-alone）必须取不同值。
 -- ===========================================================================
 
-DROP TABLE IF EXISTS `zws_media_server`;
-CREATE TABLE `zws_media_server`
+DROP TABLE IF EXISTS `zws_node`;
+CREATE TABLE `zws_node`
 (
     `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `media_server_id` VARCHAR(64)  NOT NULL COMMENT 'ZMS 节点标识（自注册上报 mediaServerId）',
-    `name`            VARCHAR(128) NOT NULL DEFAULT '' COMMENT '节点名称（可改名）',
+    `node_id`         VARCHAR(128) NOT NULL COMMENT '节点标识=<ip>_<server_id>（server_id 同机多实例必须不同）',
+    `server_id`       VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '实例标识（配置 [mode] server_id）',
+    `type`            VARCHAR(16)  NOT NULL DEFAULT 'media' COMMENT '角色媒体/存储能力：media / storage / all',
+    `mode`            VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '部署形态：media-alone / storage-alone / media-storage-all',
+    `name`            VARCHAR(128) NOT NULL DEFAULT '' COMMENT '节点名称（可改名，两侧视图共用）',
     `ip`              VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '对外 IP',
     `hook_ip`         VARCHAR(64)  NOT NULL DEFAULT '' COMMENT 'hook 来源 IP',
     `secret`          VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'API 密钥（敏感，不出参）',
-    `http_port`       INT          NOT NULL DEFAULT 0 COMMENT 'HTTP/WebAPI 端口',
+    `http_port`       INT          NOT NULL DEFAULT 0 COMMENT 'HTTP/WebAPI 端口（流媒体接口与存储接口共用）',
     `http_ssl_port`   INT          NOT NULL DEFAULT 0 COMMENT 'HTTPS 端口',
     `rtsp_port`       INT          NOT NULL DEFAULT 0 COMMENT 'RTSP 端口',
     `rtsp_ssl_port`   INT          NOT NULL DEFAULT 0 COMMENT 'RTSPS 端口',
@@ -623,41 +629,24 @@ CREATE TABLE `zws_media_server`
     `enable_hls`      TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'HLS 能力',
     `enable_srt`      TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'SRT 能力',
     `enable_webrtc`   TINYINT(1)   NOT NULL DEFAULT 0 COMMENT 'WebRTC 能力',
+    `capacity_gb`     BIGINT       NOT NULL DEFAULT 0 COMMENT '总容量(GB)（storage/all）',
+    `used_gb`         BIGINT       NOT NULL DEFAULT 0 COMMENT '已用(GB)（storage/all）',
+    `slots`           INT          NOT NULL DEFAULT 0 COMMENT '槽位总数（storage/all）',
+    `free_slots`      INT          NOT NULL DEFAULT 0 COMMENT '空闲槽位（storage/all）',
+    `streams`         INT          NOT NULL DEFAULT 0 COMMENT '心跳负载：当前活跃流数',
+    `readers`         INT          NOT NULL DEFAULT 0 COMMENT '心跳负载：当前观看者数',
+    `record_tasks`    INT          NOT NULL DEFAULT 0 COMMENT '心跳负载：当前录制任务数',
     `version`         VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '服务版本',
     `online`          TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '心跳在线',
     `last_hb`         BIGINT       NOT NULL DEFAULT 0 COMMENT '最近心跳(ms)',
     `create_time`     VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     `update_time`     VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_media_server_id` (`media_server_id`)
+    UNIQUE KEY `uk_node_id` (`node_id`),
+    KEY `idx_node_type` (`type`),
+    KEY `idx_node_online` (`online`)
 ) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4 COMMENT ='媒体节点（ZMS 自注册）';
-
-DROP TABLE IF EXISTS `zws_storage_node`;
-CREATE TABLE `zws_storage_node`
-(
-    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `node_id`      VARCHAR(128) NOT NULL COMMENT '存储节点标识=<ip>_<server_id>（ZCS 上报的对外 IP + 自报 mediaServerId）',
-    `name`         VARCHAR(128) NOT NULL DEFAULT '' COMMENT '节点名称（可改名）',
-    `ip`           VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '对外 IP',
-    `hook_ip`      VARCHAR(64)  NOT NULL DEFAULT '' COMMENT 'hook 来源 IP',
-    `secret`       VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'API 密钥（敏感，不出参）',
-    `http_port`    INT          NOT NULL DEFAULT 0 COMMENT '控制/WebAPI 端口',
-    `rtsp_port`    INT          NOT NULL DEFAULT 0 COMMENT 'RTSP 回放端口',
-    `capacity_gb`  BIGINT       NOT NULL DEFAULT 0 COMMENT '总容量(GB)',
-    `used_gb`      BIGINT       NOT NULL DEFAULT 0 COMMENT '已用(GB)',
-    `slots`        INT          NOT NULL DEFAULT 0 COMMENT '槽位总数',
-    `free_slots`   INT          NOT NULL DEFAULT 0 COMMENT '空闲槽位',
-    `playback_app` VARCHAR(32)  NOT NULL DEFAULT 'playback' COMMENT 'RTSP 回放 app',
-    `version`      VARCHAR(32)  NOT NULL DEFAULT '' COMMENT '服务版本',
-    `online`       TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '心跳在线',
-    `last_hb`      BIGINT       NOT NULL DEFAULT 0 COMMENT '最近心跳(ms)',
-    `create_time`  VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
-    `update_time`  VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '更新时间',
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_storage_node_id` (`node_id`)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4 COMMENT ='存储节点（ZCS 自注册）';
+  DEFAULT CHARSET = utf8mb4 COMMENT ='ZMF 统一节点（媒体/存储合一，自注册）';
 
 -- ===========================================================================
 -- G. 电子地图配置 —— 单行（id=1）：默认中心点 + 缩放；center_lng/lat 为高德底图显示坐标(GCJ02)
