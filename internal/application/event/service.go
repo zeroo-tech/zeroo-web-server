@@ -12,8 +12,6 @@ import (
 
 var ErrAlarmNotFound = errors.New("报警不存在")
 
-const timeLayout = "2006-01-02 15:04:05"
-
 // Service 事件/报警应用服务（只读 + 报警处置）。
 type Service struct {
 	repo event.Repository
@@ -128,14 +126,7 @@ func (s *Service) GetAlarm(ctx context.Context, id int64) (*event.Alarm, error) 
 	return a, err
 }
 
-// GetEventByEventID 按业务事件 ID 取事件（报警详情反查原始报文，未关联时返回 nil）。
-func (s *Service) GetEventByEventID(ctx context.Context, eventID string) (*event.Event, error) {
-	e, err := s.repo.GetEventByEventID(eventID)
-	if err == nil && e != nil {
-		e.ImageURL = s.resolveImage(e.ImageURL)
-	}
-	return e, err
-}
+// GetEventByEventID 已随事件号收敛移除：报警详情按 EventRef 走 GetEvent。
 
 // PurgeEvents 删除事件记录（全量或时间范围），返回删除条数；关联图片同步清理（尽力而为）。
 func (s *Service) PurgeEvents(ctx context.Context, f event.PurgeFilter) (int64, error) {

@@ -40,7 +40,6 @@ func NewService(devices device.Repository, channels channel.Repository, events e
 // envelope 插件上报的 zws.event.v1 事件信封。
 type envelope struct {
 	Schema              string          `json:"schema"`
-	EventID             string          `json:"eventId"`
 	DeviceInternalCode  string          `json:"deviceInternalCode"`
 	DeviceUid           string          `json:"deviceUid"`
 	ChannelID           string          `json:"channelId"`
@@ -66,8 +65,8 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 		log.Printf("[eventingest] 解析事件失败 topic=%s: %v", topic, err)
 		return
 	}
-	if strings.TrimSpace(env.EventID) == "" || strings.TrimSpace(env.DeviceInternalCode) == "" || strings.TrimSpace(env.EventType) == "" {
-		log.Printf("[eventingest] 丢弃非法事件（缺 eventId/deviceInternalCode/eventType） topic=%s", topic)
+	if strings.TrimSpace(env.DeviceInternalCode) == "" || strings.TrimSpace(env.EventType) == "" {
+		log.Printf("[eventingest] 丢弃非法事件（缺 deviceInternalCode/eventType） topic=%s", topic)
 		return
 	}
 	dev, err := s.devices.GetDeviceByInternalCode(env.DeviceInternalCode)
@@ -76,7 +75,7 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 		return
 	}
 	if dev == nil {
-		log.Printf("[eventingest] 未知设备 code=%s，丢弃事件 %s", env.DeviceInternalCode, env.EventID)
+		log.Printf("[eventingest] 未知设备 code=%s，丢弃事件 topic=%s", env.DeviceInternalCode, topic)
 		return
 	}
 
@@ -124,7 +123,6 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 	}
 
 	e := &event.Event{
-		EventID:             env.EventID,
 		DeviceID:            dev.ID,
 		ChannelID:           channelID,
 		EventType:           eventType,
@@ -140,10 +138,15 @@ func (s *Service) HandleMessage(topic string, payload []byte) {
 		Source:              event.SourcePlugin,
 		CreateTime:          time.Now().Format(timeLayout),
 	}
-	if err := s.events.SaveEvent(e); err != nil {
-		log.Printf("[eventingest] 写事件失败 %s: %v", env.EventID, err)
+	id, dup, err := s.events.SaveEvent(e)
+	if err != nil {
+		log.Printf("[eventingest] 写事件失败 device=%s type=%s: %v", env.DeviceInternalCode, eventType, err)
 		return
 	}
+	if dup {
+		return // 同一事件重复投递（MQTT QoS1）：已入库并投影过
+	}
+	e.ID = id
 	s.projectAlarm(e, dev, channelID, channelInternal)
 }
 
@@ -154,7 +157,7 @@ func (s *Service) projectAlarm(e *event.Event, dev *device.Device, channelID *in
 		return
 	}
 	a := &event.Alarm{
-		EventID:             e.EventID,
+		EventRef:            e.ID,
 		DeviceID:            dev.ID,
 		ChannelID:           channelID,
 		AlarmCode:           e.EventType,
@@ -167,7 +170,7 @@ func (s *Service) projectAlarm(e *event.Event, dev *device.Device, channelID *in
 		CreateTime:          time.Now().Format(timeLayout),
 	}
 	if err := s.events.SaveAlarm(a); err != nil {
-		log.Printf("[eventingest] 写报警失败 %s: %v", e.EventID, err)
+		log.Printf("[eventingest] 写报警失败 event=%d: %v", e.ID, err)
 	}
 }
 

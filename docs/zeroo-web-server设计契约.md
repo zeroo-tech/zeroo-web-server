@@ -142,7 +142,7 @@
 
 #### 2.6 D 切片：事件与报警（表已建，批次 3 起写入）
 
-> `sql/init_zws_mysql.sql` 与 GORM 模型（`model/event.go`）已按本节定义建表；批次 3 起由 GB28181 报警/位置回调写入 `zws_event/zws_alarm`，订阅状态写 `zws_event_subscription`。批次 4 起 ONVIF PullPoint 事件同表写入（`source=onvif`，`event_id` 前缀 `onvif-`）。
+> `sql/init_zws_mysql.sql` 与 GORM 模型（`model/event.go`）已按本节定义建表；批次 3 起由 GB28181 报警/位置回调写入 `zws_event/zws_alarm`，订阅状态写 `zws_event_subscription`。批次 4 起 ONVIF PullPoint 事件同表写入（`source=onvif`）。
 > 事件时间用 `BIGINT` 毫秒（unix ms，与 `zws_access_binding.last_seen` 一致）；记录时间沿用 `VARCHAR(50)`。
 
 **`zws_event_type` 事件类型（静态注册表 + 种子）**
@@ -155,21 +155,21 @@
 
 **`zws_event` 事件（统一信封）**
 
-- `id` PK AI；`event_id VARCHAR(64)` UK（外部事件号，幂等去重）
+- `id` PK AI（**事件身份即平台自增 id**，不设外部事件号；各协议只负责把事件落到这一行）
 - `device_id` FK→device（级联删）；`channel_id` FK→channel（可空，**ON DELETE SET NULL**：通道重同步被删时保留历史事件/报警，靠冗余 `channel_internal_code` 展示）
 - `event_type VARCHAR(64)`（指向 event_type.code，可为未注册值）
 - `severity VARCHAR(16)`、`status VARCHAR(16)`（new/handled/ignored）
 - `occurred_at BIGINT`、`received_at BIGINT`（ms）
 - `device_internal_code / channel_internal_code`（冗余，便于检索）
-- `bbox_json TEXT`、`image_url VARCHAR(1024)`（**存对象 key**，如 `events/<内码>/YYYY/MM/DD/<eventId>.jpg`；查询出参时按对象存储配置现生成访问地址——配了 `public_base` 给直链，否则短时预签名；`http(s)://` 开头的历史/外部 URL 原样返回）、`raw_json LONGTEXT`
-- `source VARCHAR(16)`（gb28181/onvif，来源协议）
+- `bbox_json TEXT`、`image_url VARCHAR(1024)`（**存对象 key**，如 `events/<内码>/YYYY/MM/DD/<事件图>.jpg`；查询出参时按对象存储配置现生成访问地址——配了 `public_base` 给直链，否则短时预签名；`http(s)://` 开头的历史/外部 URL 原样返回）、`raw_json LONGTEXT`
+- `source VARCHAR(16)`（gb28181/onvif/plugin，来源协议）
 - `create_time VARCHAR(50)`
-- 索引：`(device_id,occurred_at)`、`(channel_id,occurred_at)`、`(event_type,occurred_at)`；UK `event_id`。
+- 索引：`(device_id,occurred_at)`、`(channel_id,occurred_at)`、`(event_type,occurred_at)`；**幂等唯一键 `uk_event_dedup(source, device_internal_code, channel_internal_code, event_type, occurred_at)`**——同一来源同一通道同类型同一毫秒视为同一条（挡住 MQTT QoS1 重复投递、GB 报警重发），冲突则不重复投影报警。
 - 删除联动：清空事件（`/events/purge`）或删设备（事件随外键级联）时，**同步删除对象存储中的事件图片**（先收集 key、库删成功后尽力删除，失败只记日志）。只清报警（`/alarms/purge`）不动事件，也不删图片。
 
 **`zws_alarm` 报警（处置投影，与事件 1:1，仅 alarm_eligible 事件生成）**
 
-- `id` PK AI；`event_id VARCHAR(64)` UK FK→event.event_id（级联删）
+- `id` PK AI；`event_ref BIGINT` UK FK→event.id（级联删；报警通过事件 id 关联，不另存事件号）
 - `device_id`、`channel_id`（可空）、`alarm_code VARCHAR(64)`（=event_type）
 - `severity`、`alarm_time BIGINT`（ms）
 - `device_internal_code / channel_internal_code`（冗余）
@@ -177,7 +177,7 @@
 - `status VARCHAR(32)` 默认 `unhandled`（unhandled/handled/ignored）
 - `handled_by VARCHAR(128)`、`handled_at BIGINT`、`remark VARCHAR(255)`
 - `create_time VARCHAR(50)`
-- 索引：`(alarm_time)`、`(status)`、`(device_id)`；UK `event_id`。
+- 索引：`(alarm_time)`、`(status)`、`(device_id)`；UK `event_ref`。
 
 **`zws_event_source` 事件来源（可配置，批次 4 起用于 ONVIF 事件通道/来源映射）**
 
@@ -592,7 +592,6 @@ erDiagram
     zws_event_type ||--o{ zws_event : "类型"
     zws_event {
         bigint id PK
-        varchar event_id UK
         bigint device_id
         bigint channel_id
         varchar event_type
@@ -600,7 +599,7 @@ erDiagram
     }
     zws_alarm {
         bigint id PK
-        varchar event_id UK
+        bigint event_ref UK
         bigint device_id
         varchar status
         bigint alarm_time
@@ -1201,9 +1200,9 @@ AI 不擅长凭空猜业务语义，但擅长**按规则填表**。约定：
 - **设备、通道展示可读名称（后端 `deviceName/channelName`），不展示内码。**
 - "报警类型"与事件中心的"事件类型"是**同一套字典**（`alarm_code = event_type`）。
 - 筛选：时间范围、设备、通道、级别、处置状态。
-- 行内：**详情**（抽屉：图片大图 + 处置信息；排障区 `bbox`/原始报文用全局 `JsonViewer` 格式化展示，原始报文取自关联事件 `event_id`，接口 `GET /api/v1/alarms/:id` 返回 `{alarm,rawJson}`）；**回放**（同事件回放链路：报警时刻前 10s 至后 10s、受片段边界收裁，接口 `POST /api/v1/alarms/:id/playback`）；**处置**（处置结果 handled/ignored + 备注；**处置人取当前登录态**，后端以 JWT username 落库，接口不接受前端传值；已处置行展示"查看处置"只读）。
+- 行内：**详情**（抽屉：图片大图 + 处置信息；排障区 `bbox`/原始报文用全局 `JsonViewer` 格式化展示，原始报文取自关联事件 `event_ref`，接口 `GET /api/v1/alarms/:id` 返回 `{alarm,rawJson}`）；**回放**（同事件回放链路：报警时刻前 10s 至后 10s、受片段边界收裁，接口 `POST /api/v1/alarms/:id/playback`）；**处置**（处置结果 handled/ignored + 备注；**处置人取当前登录态**，后端以 JWT username 落库，接口不接受前端传值；已处置行展示"查看处置"只读）。
 - 工具栏：**删除记录**——按时间段删除 / 全部清空（仅删报警，事件保留），接口 `POST /api/v1/alarms/purge`。
-- 数据源：`zws_alarm`（`zws_event` 中 `alarm_eligible` 事件的投影），图片按 `event_id` 从事件表补全。
+- 数据源：`zws_alarm`（`zws_event` 中 `alarm_eligible` 事件的投影），图片按 `event_ref` 从事件表补全。
 
 #### /mediaServer 媒体节点 与 /storageNode 存储节点（E 切片，自注册展示）
 

@@ -78,10 +78,9 @@ type Type struct {
 	Enabled       bool   `json:"enabled"`
 }
 
-// Event 事件信封。
+// Event 事件信封。事件身份由平台自增 id 唯一表示（不再有外部事件号）。
 type Event struct {
 	ID                  int64  `json:"id"`
-	EventID             string `json:"eventId"`
 	DeviceID            int64  `json:"deviceId"`
 	ChannelID           *int64 `json:"channelId"`
 	EventType           string `json:"eventType"`
@@ -103,8 +102,8 @@ type Event struct {
 
 // Alarm 报警投影。
 type Alarm struct {
-	ID                  int64  `json:"id"`
-	EventID             string `json:"eventId"`
+	ID      int64 `json:"id"`
+	EventRef int64 `json:"eventRef"` // 关联事件 id（zws_event.id）
 	DeviceID            int64  `json:"deviceId"`
 	ChannelID           *int64 `json:"channelId"`
 	AlarmCode           string `json:"alarmCode"`
@@ -169,7 +168,7 @@ type PurgeFilter struct {
 
 // Repository 事件/报警/订阅仓储。
 type Repository interface {
-	SaveEvent(e *Event) error
+	SaveEvent(e *Event) (id int64, duplicated bool, err error)
 	SaveAlarm(a *Alarm) error
 	GetEventType(code string) (*Type, error)
 	ListEventTypes() ([]*Type, error)
@@ -184,8 +183,6 @@ type Repository interface {
 	ListEvents(f Filter) ([]*Event, int64, error)
 	ListAlarms(f Filter) ([]*Alarm, int64, error)
 	GetEvent(id int64) (*Event, error)
-	// GetEventByEventID 按业务事件 ID（event_id，跨来源唯一的字符串）取事件。
-	GetEventByEventID(eventID string) (*Event, error)
 	GetAlarm(id int64) (*Alarm, error)
 	UpdateAlarmDisposal(id int64, status, handledBy, remark string, handledAt int64) error
 	// DeleteEvents 按条件删除事件；关联报警随外键级联删除。

@@ -24,7 +24,6 @@ func (EventType) TableName() string { return "zws_event_type" }
 // Event 事件（zws_event，统一信封）。
 type Event struct {
 	ID                  int64   `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	EventID             string  `gorm:"column:event_id;size:64;uniqueIndex:uk_event_id" json:"eventId"`
 	DeviceID            int64   `gorm:"column:device_id;index:idx_event_device_time,priority:1" json:"deviceId"`
 	ChannelID           *int64  `gorm:"column:channel_id;index:idx_event_channel_time,priority:1" json:"channelId"`
 	EventType           string  `gorm:"column:event_type;size:64;index:idx_event_type_time,priority:1" json:"eventType"`
@@ -46,7 +45,7 @@ func (Event) TableName() string { return "zws_event" }
 // Alarm 报警（zws_alarm，事件投影，与事件 1:1）。
 type Alarm struct {
 	ID                  int64    `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	EventID             string   `gorm:"column:event_id;size:64;uniqueIndex:uk_alarm_event" json:"eventId"`
+	EventRef            int64    `gorm:"column:event_ref;uniqueIndex:uk_alarm_event" json:"eventRef"`
 	DeviceID            int64    `gorm:"column:device_id;index:idx_alarm_device" json:"deviceId"`
 	ChannelID           *int64   `gorm:"column:channel_id" json:"channelId"`
 	AlarmCode           string   `gorm:"column:alarm_code;size:64" json:"alarmCode"`

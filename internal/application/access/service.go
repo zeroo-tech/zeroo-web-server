@@ -281,22 +281,25 @@ func (s *Service) OnAlarm(ev gbsip.AlarmEvent) error {
 	occurred := parseGBTime(ev.AlarmTime, now.UnixMilli())
 	etype := mapAlarmType(ev.AlarmType)
 	severity := mapPriority(ev.Priority)
-	eventID := fmt.Sprintf("gb-%s-%d-%d", ev.DeviceID, occurred, now.UnixNano()%1000000)
 	chCode := ""
 	if ch != nil {
 		chCode = ch.InternalCode
 	}
 	e := &event.Event{
-		EventID: eventID, DeviceID: d.ID, ChannelID: chID, EventType: etype, Severity: severity,
+		DeviceID: d.ID, ChannelID: chID, EventType: etype, Severity: severity,
 		Status: event.EventNew, OccurredAt: occurred, ReceivedAt: now.UnixMilli(),
 		DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
 		Source: event.SourceGB28181, CreateTime: now.Format(timeLayout),
 	}
-	if err := s.events.SaveEvent(e); err != nil {
+	id, dup, err := s.events.SaveEvent(e)
+	if err != nil {
 		return err
 	}
+	if dup {
+		return nil // 同一报警重发：已入库并投影过
+	}
 	alarm := &event.Alarm{
-		EventID: eventID, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype, Severity: severity,
+		EventRef: id, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype, Severity: severity,
 		AlarmTime: occurred, DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
 		Status: event.AlarmUnhandled, CreateTime: now.Format(timeLayout),
 	}

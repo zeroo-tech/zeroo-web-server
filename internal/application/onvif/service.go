@@ -192,7 +192,6 @@ type Service struct {
 
 	mu      sync.Mutex
 	workers map[int64]*worker
-	seq     uint64
 }
 
 type worker struct {
@@ -1136,31 +1135,30 @@ func (s *Service) handleNotifications(deviceID int64, d *device.Device, msgs []N
 			chID = &ch.ID
 			chCode = ch.InternalCode
 		}
-		s.mu.Lock()
-		s.seq++
-		seq := s.seq
-		s.mu.Unlock()
-		eventID := fmt.Sprintf("onvif-%d-%d-%d", d.ID, occurred.UnixMilli(), seq)
 		raw, _ := json.Marshal(map[string]any{
 			"topic": m.Topic, "source": m.Source, "data": m.Data,
 			"time": occurred.Format(timeLayout),
 		})
 		e := &event.Event{
-			EventID: eventID, DeviceID: d.ID, ChannelID: chID, EventType: etype,
+			DeviceID: d.ID, ChannelID: chID, EventType: etype,
 			Severity: severityOf(etype), Status: event.EventNew,
 			OccurredAt: occurred.UnixMilli(), ReceivedAt: now.UnixMilli(),
 			DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
 			RawJSON: string(raw), Source: event.SourceONVIF, CreateTime: now.Format(timeLayout),
 		}
-		if err := s.events.SaveEvent(e); err != nil {
+		id, dup, err := s.events.SaveEvent(e)
+		if err != nil {
 			s.logf("ONVIF 事件落库失败(设备 %d): %v", d.ID, err)
 			continue
+		}
+		if dup {
+			continue // 同一事件重复投递：已入库并投影过
 		}
 		if !alarmEligible(etype) {
 			continue
 		}
 		_ = s.events.SaveAlarm(&event.Alarm{
-			EventID: eventID, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype,
+			EventRef: id, DeviceID: d.ID, ChannelID: chID, AlarmCode: etype,
 			Severity: e.Severity, AlarmTime: e.OccurredAt,
 			DeviceInternalCode: d.InternalCode, ChannelInternalCode: chCode,
 			Status: event.AlarmUnhandled, CreateTime: now.Format(timeLayout),

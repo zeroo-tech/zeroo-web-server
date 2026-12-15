@@ -355,7 +355,6 @@ DROP TABLE IF EXISTS `zws_event`;
 CREATE TABLE `zws_event`
 (
     `id`                    BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `event_id`              VARCHAR(64)  NOT NULL COMMENT '外部事件号（幂等去重）',
     `device_id`             BIGINT       NOT NULL COMMENT '设备',
     `channel_id`            BIGINT       DEFAULT NULL COMMENT '通道（可空）',
     `event_type`            VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '事件类型码（可为未注册值）',
@@ -371,7 +370,7 @@ CREATE TABLE `zws_event`
     `source`                VARCHAR(16)  NOT NULL DEFAULT '' COMMENT 'gb28181/onvif',
     `create_time`           VARCHAR(50)  NOT NULL DEFAULT '' COMMENT '创建时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_event_id` (`event_id`),
+    UNIQUE KEY `uk_event_dedup` (`source`, `device_internal_code`, `channel_internal_code`, `event_type`, `occurred_at`),
     KEY `idx_event_device_time` (`device_id`, `occurred_at`),
     KEY `idx_event_channel_time` (`channel_id`, `occurred_at`),
     KEY `idx_event_type_time` (`event_type`, `occurred_at`),
@@ -384,7 +383,7 @@ DROP TABLE IF EXISTS `zws_alarm`;
 CREATE TABLE `zws_alarm`
 (
     `id`                    BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `event_id`              VARCHAR(64) NOT NULL COMMENT '关联事件号',
+    `event_ref`             BIGINT      NOT NULL COMMENT '关联事件 id（zws_event.id）',
     `device_id`             BIGINT      NOT NULL COMMENT '设备',
     `channel_id`            BIGINT      DEFAULT NULL COMMENT '通道',
     `alarm_code`            VARCHAR(64) NOT NULL DEFAULT '' COMMENT '事件类型码',
@@ -401,11 +400,11 @@ CREATE TABLE `zws_alarm`
     `remark`                VARCHAR(255) DEFAULT NULL COMMENT '备注',
     `create_time`           VARCHAR(50) NOT NULL DEFAULT '' COMMENT '创建时间',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_alarm_event` (`event_id`),
+    UNIQUE KEY `uk_alarm_event` (`event_ref`),
     KEY `idx_alarm_time` (`alarm_time`),
     KEY `idx_alarm_status` (`status`),
     KEY `idx_alarm_device` (`device_id`),
-    CONSTRAINT `fk_alarm_event` FOREIGN KEY (`event_id`) REFERENCES `zws_event` (`event_id`) ON DELETE CASCADE
+    CONSTRAINT `fk_alarm_event` FOREIGN KEY (`event_ref`) REFERENCES `zws_event` (`id`) ON DELETE CASCADE
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='报警（事件投影 + 处置状态）';
 

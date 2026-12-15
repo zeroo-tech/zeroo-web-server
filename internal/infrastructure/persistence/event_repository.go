@@ -25,9 +25,10 @@ func strPtrOrNil(s string) *string {
 	return &s
 }
 
-func (r *EventRepository) SaveEvent(e *event.Event) error {
+// SaveEvent 写入事件：返回落库 id 与是否重复（幂等命中自然键唯一键 uk_event_dedup：
+// source + 设备内码 + 通道内码 + 类型 + 发生时间；MQTT QoS1 重复投递、GB 报警重发都会被挡住）。
+func (r *EventRepository) SaveEvent(e *event.Event) (int64, bool, error) {
 	m := &model.Event{
-		EventID:             e.EventID,
 		DeviceID:            e.DeviceID,
 		ChannelID:           e.ChannelID,
 		EventType:           e.EventType,
@@ -43,12 +44,19 @@ func (r *EventRepository) SaveEvent(e *event.Event) error {
 		Source:              e.Source,
 		CreateTime:          e.CreateTime,
 	}
-	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(m).Error
+	res := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(m)
+	if res.Error != nil {
+		return 0, false, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, true, nil
+	}
+	return m.ID, false, nil
 }
 
 func (r *EventRepository) SaveAlarm(a *event.Alarm) error {
 	m := &model.Alarm{
-		EventID:             a.EventID,
+		EventRef:            a.EventRef,
 		DeviceID:            a.DeviceID,
 		ChannelID:           a.ChannelID,
 		AlarmCode:           a.AlarmCode,
@@ -62,7 +70,7 @@ func (r *EventRepository) SaveAlarm(a *event.Alarm) error {
 		Status:              a.Status,
 		CreateTime:          a.CreateTime,
 	}
-	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(m).Error
+	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_ref"}}, DoNothing: true}).Create(m).Error
 }
 
 func (r *EventRepository) GetEventType(code string) (*event.Type, error) {
@@ -256,22 +264,6 @@ func (r *EventRepository) GetEvent(id int64) (*event.Event, error) {
 	return e, nil
 }
 
-// GetEventByEventID 按业务事件 ID 取单条事件（报警详情反查原始报文用）。
-func (r *EventRepository) GetEventByEventID(eventID string) (*event.Event, error) {
-	if eventID == "" {
-		return nil, nil
-	}
-	var m model.Event
-	err := r.db.Where("event_id = ?", eventID).First(&m).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return toEvent(&m), nil
-}
-
 // GetAlarm 取单条报警（含名称与图片补全）。
 func (r *EventRepository) GetAlarm(id int64) (*event.Alarm, error) {
 	var m model.Alarm
@@ -385,11 +377,11 @@ func (r *EventRepository) fillAlarmNames(list []*event.Alarm) {
 	}
 	dc := make([]string, 0, len(list))
 	cc := make([]string, 0, len(list))
-	ec := make([]string, 0, len(list))
+	ec := make([]int64, 0, len(list))
 	for _, a := range list {
 		dc = append(dc, a.DeviceInternalCode)
 		cc = append(cc, a.ChannelInternalCode)
-		ec = append(ec, a.EventID)
+		ec = append(ec, a.EventRef)
 	}
 	dm := r.nameMap(&model.Device{}, dc)
 	cm := r.nameMap(&model.Channel{}, cc)
@@ -397,26 +389,26 @@ func (r *EventRepository) fillAlarmNames(list []*event.Alarm) {
 	for _, a := range list {
 		a.DeviceName = dm[a.DeviceInternalCode]
 		a.ChannelName = cm[a.ChannelInternalCode]
-		a.ImageURL = im[a.EventID]
+		a.ImageURL = im[a.EventRef]
 	}
 }
 
-// eventImageMap 按事件号批量取图片地址（报警展示快照，图随事件走，不在报警表冗余）。
-func (r *EventRepository) eventImageMap(eventIDs []string) map[string]string {
-	out := map[string]string{}
+// eventImageMap 按事件 id 批量取图片地址（报警展示快照，图随事件走，不在报警表冗余）。
+func (r *EventRepository) eventImageMap(eventIDs []int64) map[int64]string {
+	out := map[int64]string{}
 	if len(eventIDs) == 0 {
 		return out
 	}
 	var rows []struct {
-		EventID  string `gorm:"column:event_id"`
+		ID       int64  `gorm:"column:id"`
 		ImageURL string `gorm:"column:image_url"`
 	}
-	if err := r.db.Model(&model.Event{}).Select("event_id, image_url").
-		Where("event_id IN ? AND image_url IS NOT NULL AND image_url <> ''", eventIDs).Scan(&rows).Error; err != nil {
+	if err := r.db.Model(&model.Event{}).Select("id, image_url").
+		Where("id IN ? AND image_url IS NOT NULL AND image_url <> ''", eventIDs).Scan(&rows).Error; err != nil {
 		return out
 	}
 	for _, x := range rows {
-		out[x.EventID] = x.ImageURL
+		out[x.ID] = x.ImageURL
 	}
 	return out
 }
@@ -500,7 +492,7 @@ func applyAlarmFilter(q *gorm.DB, f event.Filter) *gorm.DB {
 
 func toEvent(m *model.Event) *event.Event {
 	e := &event.Event{
-		ID: m.ID, EventID: m.EventID, DeviceID: m.DeviceID, ChannelID: m.ChannelID,
+		ID: m.ID, DeviceID: m.DeviceID, ChannelID: m.ChannelID,
 		EventType: m.EventType, Severity: m.Severity, Status: m.Status,
 		OccurredAt: m.OccurredAt, ReceivedAt: m.ReceivedAt,
 		DeviceInternalCode: m.DeviceInternalCode, ChannelInternalCode: m.ChannelInternalCode,
@@ -520,7 +512,7 @@ func toEvent(m *model.Event) *event.Event {
 
 func toAlarm(m *model.Alarm) *event.Alarm {
 	a := &event.Alarm{
-		ID: m.ID, EventID: m.EventID, DeviceID: m.DeviceID, ChannelID: m.ChannelID,
+		ID: m.ID, EventRef: m.EventRef, DeviceID: m.DeviceID, ChannelID: m.ChannelID,
 		AlarmCode: m.AlarmCode, AlarmTime: m.AlarmTime,
 		DeviceInternalCode: m.DeviceInternalCode, ChannelInternalCode: m.ChannelInternalCode,
 		Longitude: m.Longitude, Latitude: m.Latitude,

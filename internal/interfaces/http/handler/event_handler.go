@@ -129,7 +129,7 @@ func (h *EventHandler) GetAlarm(c *gin.Context) {
 	}
 	// 原始报文取自关联事件（报警是事件的投影，本身不落报文）；事件已被删除时为空。
 	raw := ""
-	if e, err := h.svc.GetEventByEventID(c.Request.Context(), a.EventID); err == nil && e != nil {
+	if e, err := h.svc.GetEvent(c.Request.Context(), a.EventRef); err == nil && e != nil {
 		raw = e.RawJSON
 	}
 	response.OK(c, gin.H{"alarm": a, "rawJson": raw})
