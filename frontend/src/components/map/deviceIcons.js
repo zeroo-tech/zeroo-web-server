@@ -1,7 +1,6 @@
-// 电子地图设备图标规范与生成器（唯一来源，见 docs/zws本体模型.md §3-8）。
-// 移植自设计规范 HTML：9 类设备图形 × 4 种状态，统一底边中点锚点（图形底边对齐 y=36），状态切换零位移。
-// 说明：规范 HTML 为深色预览，「在线」为白色；本项目底图为高德浅色，故用设计令牌把主体色调为
-//      在线=深蓝、选中=品牌蓝、离线=灰，图形/四态/锚点完全一致。
+// 电子地图设备图标规范与生成器（唯一来源，见 docs/zeroo-web-server设计契约.md §3-8）。
+// 统一使用 56×52 画布：杆脚落在地面 y=48，OpenLayers 以杆脚中点作为地理锚点，
+// 图标会从地图坐标向上生长；四态只换色，不改变几何与锚点。
 
 // 字典 device_type → 标准化图形 id
 const DICT_TYPE_MAP = {
@@ -16,85 +15,175 @@ const DICT_TYPE_MAP = {
   camera: 'camera', generic: 'camera', other: 'camera', '8': 'camera'
 }
 
-// 状态视觉（配色映射到设计令牌；cutout = 镜头/镂空）
+// 状态视觉（配色映射到设计令牌；cutout = 镜头/镂空，secondary = 立杆/支架）
 const STATE_STYLES = {
-  online: { fill: '#2B3A55', cutout: '#FFFFFF', glow: false, opacity: 1 },
-  offline: { fill: '#9AA0A6', cutout: '#FFFFFF', glow: false, opacity: 0.95 },
-  selected: { fill: '#1A73E8', cutout: '#FFFFFF', glow: true, glowColor: 'rgba(26,115,232,0.85)', opacity: 1 },
-  offline_selected: { fill: '#94A3B8', cutout: '#FFFFFF', glow: true, glowColor: 'rgba(148,163,184,0.7)', opacity: 1 }
+  online: { fill: '#1A73E8', secondary: '#6FA8F5', shadow: '#1558B0', cutout: '#FFFFFF', glow: true, glowColor: 'rgba(26,115,232,0.65)', glowBlur: 2, opacity: 1 },
+  offline: { fill: '#9AA0A6', secondary: '#B8BEC5', shadow: '#7E858D', cutout: '#FFFFFF', glow: false, opacity: 0.95 },
+  selected: { fill: '#0B84FF', secondary: '#8FC2FF', shadow: '#0870DB', cutout: '#FFFFFF', glow: true, glowColor: 'rgba(11,132,255,0.95)', glowBlur: 3.4, opacity: 1 },
+  offline_selected: { fill: '#94A3B8', secondary: '#B7C2D0', shadow: '#7F8EA3', cutout: '#FFFFFF', glow: true, glowColor: 'rgba(148,163,184,0.7)', glowBlur: 2.6, opacity: 1 }
 }
 
-// 各类图形（48×40 画布，panorama 56×40；图形底边严格落于 y=36）
-function buildDeviceShape(type, style) {
-  const { fill, cutout } = style
-  const remoteWaves = `
-    <path d="M13.5 11.5 C11.5 13.5 11.5 16.5 13.5 18.5 M11 9.5 C8 12.5 8 17.5 11 20.5" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none" />
-    <path d="M34.5 11.5 C36.5 13.5 36.5 16.5 34.5 18.5 M37 9.5 C40 12.5 40 17.5 37 20.5" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none" />`
+const ICON_WIDTH = 56
+const ICON_HEIGHT = 52
+const GROUND_Y = 48
 
+// 立杆、底座与地面投影：底座底边严格落在 GROUND_Y，保证状态切换零位移。
+function poleBase(style, cx = 28, { shadowWidth = 12, top = 12, baseWidth = 10 } = {}) {
+  const { secondary, shadow } = style
+  return {
+    shadow: `<ellipse cx="${cx}" cy="47.1" rx="${shadowWidth}" ry="2.2" fill="${shadow}" opacity="0.2"/>`,
+    shape: `
+      <rect x="${cx - 1.9}" y="${top}" width="3.8" height="${GROUND_Y - top}" rx="1.9" fill="${secondary}"/>
+      <rect x="${cx - baseWidth / 2}" y="44.6" width="${baseWidth}" height="3.4" rx="1.7" fill="${secondary}"/>`
+  }
+}
+
+function remoteWaves(style, y = 6) {
+  const { fill } = style
+  return `
+    <path d="M13 ${y + 2} C10.5 ${y + 4} 10.5 ${y + 8} 13 ${y + 10}" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+    <path d="M9.5 ${y} C5.5 ${y + 3.5} 5.5 ${y + 9} 9.5 ${y + 12.5}" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+    <path d="M43 ${y + 2} C45.5 ${y + 4} 45.5 ${y + 8} 43 ${y + 10}" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+    <path d="M46.5 ${y} C50.5 ${y + 3.5} 50.5 ${y + 9} 46.5 ${y + 12.5}" stroke="${fill}" stroke-width="1.8" stroke-linecap="round" fill="none"/>`
+}
+
+function gunShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 31, { shadowWidth: 11, top: 10.8, baseWidth: 9.6 })
+  return {
+    shadow,
+    shape: `${pole}
+      <!-- L 型横臂：横臂向左伸出，枪机悬吊在横臂下方 -->
+      <rect x="14.5" y="10.5" width="18.4" height="3.6" rx="1.8" fill="${secondary}"/>
+      <circle cx="31" cy="12.3" r="2.25" fill="${fill}"/>
+      <rect x="18.1" y="13.5" width="3.2" height="4.6" rx="1.3" fill="${secondary}"/>
+      <path d="M11 17.5 H26.4 A3 3 0 0 1 29.4 20.5 V23.7 A3 3 0 0 1 26.4 26.7 H11 L8.2 24.3 V20.2 Z" fill="${fill}"/>
+      <rect x="11.2" y="15.6" width="15.6" height="2.5" rx="1.25" fill="${fill}"/>
+      <circle cx="10.6" cy="22" r="2.45" fill="${cutout}"/>
+      <circle cx="10.6" cy="22" r="1.15" fill="${fill}"/>
+      <circle cx="24.8" cy="21.3" r="0.95" fill="${cutout}"/>`
+  }
+}
+
+function cameraShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 26, { shadowWidth: 12, top: 8.8, baseWidth: 10 })
+  return {
+    shadow,
+    shape: `${pole}
+      <!-- T 型横臂：横臂左右伸出，摄像头悬挂在右侧 -->
+      <rect x="13" y="8.6" width="26" height="3.6" rx="1.8" fill="${secondary}"/>
+      <circle cx="26" cy="10.4" r="2.25" fill="${fill}"/>
+      <rect x="36" y="11.8" width="3.2" height="4.9" rx="1.3" fill="${secondary}"/>
+      <path d="M34 17.3 H46 A3 3 0 0 1 49 20.3 V23.3 A3 3 0 0 1 46 26.3 H34 A2.5 2.5 0 0 1 31.5 23.8 V19.8 A2.5 2.5 0 0 1 34 17.3 Z" fill="${fill}"/>
+      <path d="M45.8 15.8 H48.8 L51.2 18.2 V25.4 L48.8 27.8 H45.8 Z" fill="${fill}"/>
+      <circle cx="47.7" cy="21.8" r="2.35" fill="${cutout}"/>
+      <circle cx="47.7" cy="21.8" r="1.1" fill="${fill}"/>
+      <circle cx="37.2" cy="20.5" r="0.95" fill="${cutout}"/>`
+  }
+}
+
+function domeShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 28, { shadowWidth: 12, top: 29, baseWidth: 10 })
+  return {
+    shadow,
+    shape: `${pole}
+      <rect x="22.8" y="28.6" width="10.4" height="3.4" rx="1.7" fill="${secondary}"/>
+      <rect x="17.5" y="10.5" width="21" height="7.2" rx="2.6" fill="${fill}"/>
+      <path d="M18.4 18.8 H37.6 C36.7 26.1 32.8 30.4 28 30.4 C23.2 30.4 19.3 26.1 18.4 18.8 Z" fill="${fill}"/>
+      <circle cx="28" cy="24.9" r="3.8" fill="${cutout}"/>
+      <circle cx="28" cy="24.9" r="1.75" fill="${fill}"/>
+      <circle cx="34.2" cy="15.2" r="1" fill="${cutout}"/>`
+  }
+}
+
+function ptzShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 28, { shadowWidth: 12, top: 31.5, baseWidth: 10 })
+  return {
+    shadow,
+    shape: `${pole}
+      <rect x="22.4" y="29.4" width="11.2" height="3.5" rx="1.7" fill="${secondary}"/>
+      <rect x="18" y="7.8" width="20" height="6.4" rx="2.4" fill="${fill}"/>
+      <rect x="22.8" y="14" width="10.4" height="4.8" rx="1.4" fill="${fill}"/>
+      <path d="M20.2 18.5 H35.8 C36.8 25.4 33.1 31 28 31 C22.9 31 19.2 25.4 20.2 18.5 Z" fill="${fill}"/>
+      <circle cx="28" cy="26.1" r="4.1" fill="${cutout}"/>
+      <circle cx="28" cy="26.1" r="1.9" fill="${fill}"/>
+      <circle cx="34.3" cy="12.1" r="1" fill="${cutout}"/>`
+  }
+}
+
+function panoramaShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 28, { shadowWidth: 14, top: 24, baseWidth: 10 })
+  const lens = (cx, r) => `<circle cx="${cx}" cy="20" r="${r}" fill="${cutout}"/><circle cx="${cx}" cy="20" r="${r * 0.43}" fill="${fill}"/>`
+  return {
+    shadow,
+    shape: `${pole}
+      <rect x="22.7" y="23" width="10.6" height="3.5" rx="1.7" fill="${secondary}"/>
+      <rect x="4" y="11.5" width="48" height="17" rx="8.5" fill="${fill}"/>
+      ${lens(11.5, 2.7)}${lens(19.8, 2.7)}${lens(28, 3.8)}${lens(36.2, 2.7)}${lens(44.5, 2.7)}`
+  }
+}
+
+function multiSplitShape(style) {
+  const { fill, secondary, cutout } = style
+  const { shadow, shape: pole } = poleBase(style, 28, { shadowWidth: 13, top: 35.5, baseWidth: 18 })
+  return {
+    shadow,
+    shape: `${pole}
+      <rect x="9" y="9.5" width="38" height="27.5" rx="3.2" fill="${fill}"/>
+      <rect x="12.5" y="13" width="13.5" height="8" rx="1.5" fill="${cutout}"/>
+      <rect x="30" y="13" width="13.5" height="8" rx="1.5" fill="${cutout}"/>
+      <rect x="12.5" y="24.5" width="13.5" height="8" rx="1.5" fill="${cutout}"/>
+      <rect x="30" y="24.5" width="13.5" height="8" rx="1.5" fill="${cutout}"/>
+      <rect x="25.8" y="36.5" width="4.4" height="7.5" rx="1.4" fill="${secondary}"/>`
+  }
+}
+
+function nvrShape(style) {
+  const { fill, secondary, cutout } = style
+  return {
+    shadow: `<ellipse cx="28" cy="47.1" rx="16" ry="2.2" fill="${style.shadow}" opacity="0.2"/>`,
+    shape: `
+      <rect x="10" y="15" width="36" height="20" rx="3" fill="${fill}"/>
+      <rect x="14" y="34.5" width="28" height="10.2" rx="2.2" fill="${secondary}"/>
+      <rect x="17" y="44.7" width="6" height="3.3" rx="1.2" fill="${secondary}"/>
+      <rect x="33" y="44.7" width="6" height="3.3" rx="1.2" fill="${secondary}"/>
+      <circle cx="16" cy="21.5" r="2" fill="${cutout}"/>
+      <rect x="21" y="18.8" width="11" height="1.7" rx="0.85" fill="${cutout}"/>
+      <rect x="21" y="22.2" width="11" height="1.7" rx="0.85" fill="${cutout}"/>
+      <circle cx="39.2" cy="21.5" r="1.3" fill="${cutout}"/>
+      <rect x="19" y="38.5" width="18" height="1.7" rx="0.85" fill="${cutout}"/>`
+  }
+}
+
+function buildDeviceShape(type, style) {
   switch (type) {
     case 'gun':
-      return `
-        <path d="M11 16 L32 16 L30 25 L11 25 Z" fill="${fill}" />
-        <polygon points="33,17.5 38,15.5 38,25.5 33,23.5" fill="${fill}" />
-        <path d="M16 25 L20 25 L17 36 L13 36 Z" fill="${fill}" />
-        <rect x="11" y="34.5" width="9" height="1.5" rx="0.75" fill="${fill}" />`
+      return gunShape(style)
+    case 'gun_remote': {
+      const base = gunShape(style)
+      return { shadow: base.shadow, shape: `${remoteWaves(style, 4)}${base.shape}` }
+    }
     case 'dome':
-      return `
-        <path d="M11 22 C11 14.5 16.8 10 24 10 C31.2 10 37 14.5 37 22 Z" fill="${fill}" />
-        <path d="M13 24 L35 24 C34.2 31.2 29.8 36 24 36 C18.2 36 13.8 31.2 13 24 Z" fill="${fill}" />
-        <circle cx="24" cy="29.5" r="3.4" fill="${cutout}" />
-        <circle cx="24" cy="29.5" r="1.5" fill="${fill}" />`
+      return domeShape(style)
+    case 'dome_remote': {
+      const base = domeShape(style)
+      return { shadow: base.shadow, shape: `${remoteWaves(style, 8)}${base.shape}` }
+    }
     case 'ptz':
-      return `
-        <rect x="14" y="10" width="20" height="5" rx="1.5" fill="${fill}" />
-        <rect x="15.5" y="16.5" width="17" height="6" rx="1" fill="${fill}" />
-        <path d="M16 24 L32 24 C32 31 28.6 36 24 36 C19.4 36 16 31 16 24 Z" fill="${fill}" />
-        <circle cx="24" cy="29.5" r="3.6" fill="${cutout}" />
-        <circle cx="24" cy="29.5" r="1.6" fill="${fill}" />`
-    case 'gun_remote':
-      return `
-        ${remoteWaves}
-        <rect x="16" y="16" width="5" height="3" rx="1" fill="${fill}" />
-        <rect x="14" y="20" width="20" height="16" rx="3" fill="${fill}" />
-        <circle cx="24" cy="28" r="4.2" fill="${cutout}" />
-        <circle cx="24" cy="28" r="2" fill="${fill}" />
-        <circle cx="30" cy="23.5" r="1.2" fill="${cutout}" />`
-    case 'dome_remote':
-      return `
-        ${remoteWaves}
-        <path d="M13 36 C13 23.5 17.8 18 24 18 C30.2 18 35 23.5 35 36 Z" fill="${fill}" />
-        <circle cx="24" cy="28.5" r="4.2" fill="${cutout}" />
-        <circle cx="24" cy="28.5" r="1.8" fill="${fill}" />`
+      return ptzShape(style)
     case 'panorama':
-      return `
-        <rect x="3" y="20" width="50" height="16" rx="8" fill="${fill}" />
-        <circle cx="11.5" cy="28" r="3.1" fill="${cutout}" /><circle cx="11.5" cy="28" r="1.3" fill="${fill}" />
-        <circle cx="19.2" cy="28" r="3.1" fill="${cutout}" /><circle cx="19.2" cy="28" r="1.3" fill="${fill}" />
-        <circle cx="28" cy="28" r="4.2" fill="${cutout}" /><circle cx="28" cy="28" r="1.9" fill="${fill}" />
-        <circle cx="36.8" cy="28" r="3.1" fill="${cutout}" /><circle cx="36.8" cy="28" r="1.3" fill="${fill}" />
-        <circle cx="44.5" cy="28" r="3.1" fill="${cutout}" /><circle cx="44.5" cy="28" r="1.3" fill="${fill}" />`
+      return panoramaShape(style)
     case 'multi_split':
-      return `
-        <rect x="13" y="14" width="10" height="10" rx="1.5" fill="${fill}" />
-        <rect x="25" y="14" width="10" height="10" rx="1.5" fill="${fill}" />
-        <rect x="13" y="26" width="10" height="10" rx="1.5" fill="${fill}" />
-        <rect x="25" y="26" width="10" height="10" rx="1.5" fill="${fill}" />`
+      return multiSplitShape(style)
     case 'nvr':
-      return `
-        <rect x="11" y="15" width="26" height="14" rx="2.5" fill="${fill}" />
-        <rect x="14" y="31" width="20" height="5" rx="1" fill="${fill}" />
-        <circle cx="16" cy="21.5" r="1.9" fill="${cutout}" />
-        <rect x="20" y="19.7" width="8" height="1.5" rx="0.75" fill="${cutout}" />
-        <rect x="20" y="23" width="8" height="1.5" rx="0.75" fill="${cutout}" />
-        <circle cx="32.5" cy="21.5" r="1.1" fill="${cutout}" />
-        <rect x="17" y="33.1" width="14" height="1.4" rx="0.7" fill="${cutout}" />`
+      return nvrShape(style)
     case 'camera':
     default:
-      return `
-        <path d="M18 16 L20.5 13 L27.5 13 L30 16 L34 16 C35.6 16 37 17.4 37 19 L37 33 C37 34.6 35.6 36 34 36 L14 36 C12.4 36 11 34.6 11 33 L11 19 C11 17.4 12.4 16 14 16 Z" fill="${fill}" />
-        <circle cx="24" cy="26" r="5.5" fill="${cutout}" />
-        <circle cx="24" cy="26" r="2.6" fill="${fill}" />
-        <circle cx="32.5" cy="20" r="1.2" fill="${cutout}" />`
+      return cameraShape(style)
   }
 }
 
@@ -103,33 +192,30 @@ export function getDeviceIcon(rawType, { online = true, selected = false } = {})
   const type = DICT_TYPE_MAP[String(rawType || '').toLowerCase()] || 'camera'
   const stateKey = selected ? (online ? 'selected' : 'offline_selected') : (online ? 'online' : 'offline')
   const style = STATE_STYLES[stateKey]
-  const width = type === 'panorama' ? 56 : 48
-  const height = 40 // 底部留辉光余量；图形底边在 y=36
   const filterId = `glow_${type}_${stateKey}`
   const defs = style.glow
-    ? `<defs><filter id="${filterId}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="0" stdDeviation="2.6" flood-color="${style.glowColor}" /></filter></defs>`
+    ? `<defs><filter id="${filterId}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="0" stdDeviation="${style.glowBlur || 2.6}" flood-color="${style.glowColor}"/></filter></defs>`
     : ''
   const groupAttr = style.glow ? `filter="url(#${filterId})"` : ''
-  const shape = buildDeviceShape(type, style)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="opacity:${style.opacity};overflow:visible;">${defs}<g ${groupAttr}>${shape}</g></svg>`
+  const { shadow, shape } = buildDeviceShape(type, style)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_WIDTH}" height="${ICON_HEIGHT}" viewBox="0 0 ${ICON_WIDTH} ${ICON_HEIGHT}" style="opacity:${style.opacity};overflow:visible;">${defs}${shadow}<g ${groupAttr}>${shape}</g></svg>`
   return {
     type,
     state: stateKey,
     svg,
     dataUrl: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
-    width,
-    height,
-    // OpenLayers 使用分数锚点：图形底边 y=36 / 画布高 40
-    anchor: [0.5, 36 / height]
+    width: ICON_WIDTH,
+    height: ICON_HEIGHT,
+    // OpenLayers 分数锚点：杆脚地面 y=48 / 画布高 52
+    anchor: [0.5, GROUND_Y / ICON_HEIGHT]
   }
 }
 
-// —— 地图页便捷封装 ——
-// OpenLayers Icon 用分数锚点；本套图形底边对齐 y=36（画布高 40）→ [0.5, 0.9]
-export const ICON_ANCHOR = [0.5, 36 / 40]
+// 地图页便捷封装；锚点与 getDeviceIcon 返回值保持一致。
+export const ICON_ANCHOR = [0.5, GROUND_Y / ICON_HEIGHT]
 
 export function iconSrc(deviceType, online, selected) {
   return getDeviceIcon(deviceType, { online: !!online, selected: !!selected }).dataUrl
 }
 
-export { DICT_TYPE_MAP, STATE_STYLES }
+export { DICT_TYPE_MAP, STATE_STYLES, ICON_WIDTH, ICON_HEIGHT, GROUND_Y }
