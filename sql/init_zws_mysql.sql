@@ -825,7 +825,7 @@ CREATE TABLE `zws_plugin`
     `config_schema`     TEXT COMMENT '配置表单 JSON Schema（敏感值服务端脱敏）',
     `enabled`           TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '平台期望启用',
     `desired_state`     VARCHAR(16)  NOT NULL DEFAULT '' COMMENT '期望运行态 kept/stopped',
-    `actual_state`      VARCHAR(16)  NOT NULL DEFAULT '' COMMENT '实际运行态 stopped/running/error',
+    `actual_state`      VARCHAR(16)  NOT NULL DEFAULT '' COMMENT '实际运行态 stopped/running/error/unknown（agent 离线或本次未上报置 unknown）',
     `source`            VARCHAR(16)  NOT NULL DEFAULT '' COMMENT '来源(local)',
     `last_error`        VARCHAR(500) DEFAULT NULL COMMENT '最近错误',
     `endpoint`          VARCHAR(255) NOT NULL DEFAULT '' COMMENT '运行期可调用基址（agent.endpoint+/plugins/<plugin_id>），仅 running 有效',

@@ -11,6 +11,8 @@ const (
 	ActualRunning = "running"
 	ActualStopped = "stopped"
 	ActualError   = "error"
+	// ActualUnknown 平台无法确认插件运行态（agent 心跳超时、本次未上报、被吊销）。
+	ActualUnknown = "unknown"
 
 	AgentOnline  = "online"
 	AgentOffline = "offline"
@@ -96,5 +98,7 @@ type Repository interface {
 	// ListPlugins agentID 为空表示全部。
 	ListPlugins(agentID string) ([]*Plugin, error)
 	SetPluginDesired(instanceID, desired string) error
-	MarkPluginsOfflineByAgent(agentID string) error
+	// MarkPluginsNotReported 把该 agent 本次心跳未上报的插件置离线（online=0、endpoint 清空、
+	// actual_state=unknown）；keep 为空表示本次上报了空列表，即该 agent 当前没有插件。
+	MarkPluginsNotReported(agentID string, keepPluginIDs []string) error
 }

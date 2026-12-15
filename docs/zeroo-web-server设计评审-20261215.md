@@ -68,11 +68,11 @@
 - **会坏**：设备详情离线、通道列表和目录树仍显示“在线”，目录在线计数错误。
 - **改法**：设备置离线统一联动通道置离线——`DeviceRepository.SetOnline(false)` 与 `MarkStaleOffline` 在同一事务内把该设备通道更新为 `online=0/status=OFF`；设备上线不代填通道状态（由协议同步回填）。
 
-### 10. 插件状态不随 agent 掉线/插件消失收敛 —— 待办
+### 10. 插件状态不随 agent 掉线/插件消失收敛 —— 已修
 - **场景**：agent 进程挂了，或 agent 上报的插件列表少了一个插件。
-- **现在**：agent 掉线只清插件 `online/endpoint`，`actual_state` 仍 `running`；插件从上报列表消失时旧行不清理，等超时。
+- **现在**：agent 心跳超时只清插件 `online/endpoint`，`actual_state` 仍 `running`；插件从上报列表消失时旧行不清理。
 - **会坏**：管理页显示运行中但实际调不通。
-- **改法**：agent 离线时同事务置插件 `actual_state` 为停止/未知；每次 agent 上报时把本次未上报插件置离线。
+- **改法**：新增 `actual_state=unknown`（平台无法确认）。agent 心跳超时、被吊销、本次心跳未上报的插件统一置 `online=0 / endpoint 清空 / actual_state=unknown`；插件列表按全量语义处理（字段缺省不清，显式空数组则全部置离线）。
 
 ## 二、规则散落 / 抽象未接线（影响后续加协议、插件）
 

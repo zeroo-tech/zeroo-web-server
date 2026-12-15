@@ -108,7 +108,9 @@ func (s *Service) Upsert(ctx context.Context, req ReportRequest, presented strin
 		}
 	}
 	desired := make([]DesiredState, 0, len(req.Plugins))
+	reported := make([]string, 0, len(req.Plugins))
 	for _, rep := range req.Plugins {
+		reported = append(reported, rep.PluginID)
 		instanceID := rep.InstanceID
 		if instanceID == "" {
 			instanceID = req.AgentID + "-" + rep.PluginID
@@ -138,6 +140,13 @@ func (s *Service) Upsert(ctx context.Context, req ReportRequest, presented strin
 			return "", nil, err
 		}
 		desired = append(desired, DesiredState{PluginID: rep.PluginID, DesiredState: ds})
+	}
+	// 上报的插件列表是全量：本次没上报的插件置离线（online=0 / actual_state=unknown）。
+	// plugins 字段缺省（nil）视为该 agent 未携带列表，不做清理；显式空数组则全部置离线。
+	if req.Plugins != nil {
+		if err := s.repo.MarkPluginsNotReported(req.AgentID, reported); err != nil {
+			return "", nil, err
+		}
 	}
 	return issued, desired, nil
 }

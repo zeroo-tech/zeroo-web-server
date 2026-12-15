@@ -101,7 +101,9 @@ func (r *PluginAccessRepository) MarkAgentsOffline(cutoffMs int64) (int64, error
 		return 0, err
 	}
 	if err := r.db.Model(&model.Plugin{}).Where("agent_id IN ?", ids).
-		Updates(map[string]any{"online": false, "endpoint": "", "update_time": now}).Error; err != nil {
+		Updates(map[string]any{
+			"online": false, "endpoint": "", "actual_state": plugin.ActualUnknown, "update_time": now,
+		}).Error; err != nil {
 		return 0, err
 	}
 	return int64(len(ids)), nil
@@ -113,13 +115,22 @@ func (r *PluginAccessRepository) SetAgentToken(agentID, token string) error {
 		Updates(map[string]any{"token": token, "update_time": time.Now().Format(pluginTimeLayout)}).Error
 }
 
-// RevokeAgentToken 吊销 agent：清空口令、置 revoked，令其后续上报与再接入被拒。
+// RevokeAgentToken 吊销 agent：清空口令、置 revoked，其插件一并置离线（不会再有心跳纠正）。
 func (r *PluginAccessRepository) RevokeAgentToken(agentID string) error {
-	return r.db.Model(&model.Agent{}).Where("agent_id = ?", agentID).
-		Updates(map[string]any{
-			"token": "", "revoked": true, "status": plugin.AgentOffline,
-			"update_time": time.Now().Format(pluginTimeLayout),
-		}).Error
+	now := time.Now().Format(pluginTimeLayout)
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Agent{}).Where("agent_id = ?", agentID).
+			Updates(map[string]any{
+				"token": "", "revoked": true, "status": plugin.AgentOffline,
+				"update_time": now,
+			}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Plugin{}).Where("agent_id = ?", agentID).
+			Updates(map[string]any{
+				"online": false, "endpoint": "", "actual_state": plugin.ActualUnknown, "update_time": now,
+			}).Error
+	})
 }
 
 // ===== Plugin =====
@@ -224,10 +235,17 @@ func (r *PluginAccessRepository) SetPluginDesired(instanceID, desired string) er
 		}).Error
 }
 
-func (r *PluginAccessRepository) MarkPluginsOfflineByAgent(agentID string) error {
+// MarkPluginsNotReported 本次心跳未上报的插件置离线：清 endpoint、online=0、actual_state=unknown。
+// agent 上报的插件列表是它的全量视图，少了的插件即已不在运行。
+func (r *PluginAccessRepository) MarkPluginsNotReported(agentID string, keep []string) error {
 	now := time.Now().Format(pluginTimeLayout)
-	return r.db.Model(&model.Plugin{}).Where("agent_id = ?", agentID).
-		Updates(map[string]any{"online": false, "endpoint": "", "update_time": now}).Error
+	q := r.db.Model(&model.Plugin{}).Where("agent_id = ?", agentID)
+	if len(keep) > 0 {
+		q = q.Where("plugin_id NOT IN ?", keep)
+	}
+	return q.Updates(map[string]any{
+		"online": false, "endpoint": "", "actual_state": plugin.ActualUnknown, "update_time": now,
+	}).Error
 }
 
 func toPluginModel(p *plugin.Plugin) *model.Plugin {

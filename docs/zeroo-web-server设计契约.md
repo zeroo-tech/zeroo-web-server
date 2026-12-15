@@ -443,7 +443,7 @@
 - `name / vendor / version`：manifest 静态信息
 - `protocols / capabilities / stream_transports / event_types`：JSON 文本（capabilities ∈ login/logout/channels/live/playback/record_query/ptz/snapshot/arm/disarm/config/audio；transport ∈ rtsp_url/rtp_push/rtmp_push）
 - `config_schema TEXT`：插件配置表单 JSON Schema（敏感值由服务端脱敏）
-- `enabled TINYINT(1)`：平台期望启用；`desired_state / actual_state VARCHAR(16)`：期望 / 实际运行态（stopped/running/error）
+- `enabled TINYINT(1)`：平台期望启用；`desired_state / actual_state VARCHAR(16)`：期望 / 实际运行态（stopped/running/error/unknown）。**unknown** = 平台无法确认：agent 心跳超时、本次心跳未上报该插件、agent 被吊销时统一置 unknown 并 `online=0`、清 endpoint。
 - `source VARCHAR(16)`：插件来源（local）；`last_error VARCHAR(500)`
 - `endpoint VARCHAR(255)`：运行期可调用基址（`<agent.endpoint>/plugins/<plugin_id>`），仅 running 时有效
 - `online TINYINT(1)`；`last_seen BIGINT`（ms）
